@@ -1720,3 +1720,8 @@ a:hover {
     to   { opacity: 1; transform: translateY(0);    }
   }
 }
+
+.dialog-card.dialog-card-wide {
+  width: min(1100px, 96vw);
+  max-width: 96vw;
+}

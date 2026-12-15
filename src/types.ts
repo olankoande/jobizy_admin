@@ -61,6 +61,7 @@ export type Category = {
   marketing_subtitle?: string | null;
   status: string;
   sort_order: number;
+  commission_bps_override?: number | null;
 };
 
 export type AdminService = {
@@ -76,4 +77,106 @@ export type AdminService = {
   base_publication_price_cents?: number | null;
   status: string;
   sort_order: number;
+  pricing_mode?: "quote" | "fixed";
+  travel_fee_cents?: number | null;
+  requires_license?: boolean | number;
+  urgent_allowed?: boolean | number;
+  pricing_note?: string | null;
+  items_count?: number;
+};
+
+export type ServiceItem = {
+  id: string;
+  service_id: string;
+  name: string;
+  slug: string;
+  description?: string | null;
+  image_url?: string | null;
+  unit_label: string;
+  unit_price_cents: number;
+  min_quantity: number;
+  max_quantity?: number | null;
+  quantity_step: number;
+  status: string;
+  sort_order: number;
+};
+
+export type PricingSettings = {
+  fixed_orders_enabled: boolean;
+  stripe_tax_enabled: boolean;
+  provider_commission_bps: number;
+  client_service_fee_bps: number;
+  travel_base_fee_cents: number;
+  travel_included_km: number;
+  travel_per_km_cents: number;
+  travel_margin_bps: number;
+  urgent_surcharge_bps: number;
+  selection_window_hours: number;
+  full_refund_hours_before: number;
+  late_cancel_refund_bps: number;
+  payout_delay_hours: number;
+};
+
+export type FixedOrder = {
+  id: string;
+  title: string;
+  status: string;
+  desired_date?: string | null;
+  total_cents?: number | null;
+  subtotal_cents?: number | null;
+  commission_cents?: number | null;
+  client_service_fee_cents?: number | null;
+  travel_margin_cents?: number | null;
+  provider_payout_cents?: number | null;
+  created_at: string;
+  client_email: string;
+  service_name: string;
+  zone_name: string;
+  payment_status?: string | null;
+  paid_cents?: number | null;
+  tax_amount_cents?: number | null;
+  refunded_amount_cents?: number | null;
+  mission_id?: string | null;
+  mission_status?: string | null;
+  payout_status?: string | null;
+  payout_error?: string | null;
+  provider_name?: string | null;
+  payouts_enabled?: number | boolean | null;
+};
+
+export type RevenueMonth = {
+  month: string;
+  orders: number;
+  gross_cents: number;
+  tax_cents: number;
+  refunded_cents: number;
+  urgent_cents: number;
+  commission_cents: number;
+  client_fee_cents: number;
+  travel_margin_cents: number;
+  provider_subscription_cents: number;
+  client_subscription_cents: number;
+  publication_fee_cents: number;
+  payouts_cents: number;
+  platform_revenue_cents: number;
+};
+
+export type RevenueReport = {
+  months: RevenueMonth[];
+  pending_payouts_cents: number;
+  pending_payouts_count: number;
+};
+
+export type AdminProviderProfile = {
+  id: string;
+  display_name?: string | null;
+  business_name?: string | null;
+  provider_status?: string | null;
+  verification_status?: string | null;
+  license_verified: number | boolean;
+  license_note?: string | null;
+  payouts_enabled: number | boolean;
+  stripe_connected: number | boolean;
+  email: string;
+  pending_payouts: number;
 };

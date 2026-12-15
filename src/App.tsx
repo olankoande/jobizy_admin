@@ -1,5 +1,6 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { CategoryIcon, CATEGORY_ICON_KEYS } from "./CategoryIcon";
+import { DollarInput, PercentInput, PricingSettingsPanel, ProvidersPanel, RevenuePanel, ServiceItemsDialog } from "./FixedPricing";
 import { createAdminService, createCategory, getAdminServices, getCategories, getMyAdminAccess, getOverview, getPaginatedResource, getPlatformSettings, login, patchAdminService, patchCategory, patchPlatformSettings, patchResource, postResource } from "./lib/api";
 import type { AdminOverview, AdminService, AuthState, Category, PaginatedResult, PlatformSettings } from "./types";
 
@@ -14,7 +15,7 @@ type AuthForm = {
 };
 
 type ResourceKey = "requests" | "quotes" | "missions" | "subscriptions" | "disputes" | "plans" | "users";
-type SectionKey = "overview" | "platform" | "categories" | "services" | ResourceKey;
+type SectionKey = "overview" | "platform" | "pricing" | "revenue" | "providers" | "categories" | "services" | ResourceKey;
 type RowData = Record<string, unknown>;
 type ResourceFilters = { q: string; status: string; page: number; limit: number };
 type EditState = { resource: ResourceKey; row: RowData } | null;
@@ -42,6 +43,9 @@ const RESOURCE_META: Record<
 const SECTION_LABELS: Record<SectionKey, string> = {
   overview: "Vue d'ensemble",
   platform: "Plateforme",
+  pricing: "Tarification",
+  revenue: "Revenus et commandes",
+  providers: "Prestataires",
   categories: "Categories",
   services: "Services",
   users: "Utilisateurs",
@@ -426,6 +430,7 @@ function CategoryDialog({
               </select>
             </label>
             <label className="field"><span>Ordre d'affichage</span><input type="number" value={form.sort_order ?? 0} onChange={(event) => setForm((current) => ({ ...current, sort_order: Number(event.target.value) }))} /></label>
+            <label className="field"><span>Commission specifique (%) — vide = taux par defaut</span><PercentInput value={form.commission_bps_override ?? null} onChange={(value) => setForm((current) => ({ ...current, commission_bps_override: value }))} /></label>
             <label className="field field-wide">
               <span>
                 Icone choisie:{" "}
@@ -498,7 +503,11 @@ function ServiceDialog({
             event.preventDefault();
             setSaving(true);
             try {
-              await onSave(form);
+              await onSave({
+                ...form,
+                requires_license: form.requires_license === undefined ? undefined : Boolean(Number(form.requires_license)),
+                urgent_allowed: form.urgent_allowed === undefined ? undefined : Boolean(Number(form.urgent_allowed)),
+              });
             } finally {
               setSaving(false);
             }
@@ -534,6 +543,17 @@ function ServiceDialog({
               </select>
             </label>
             <label className="field"><span>Ordre d'affichage</span><input type="number" value={form.sort_order ?? 0} onChange={(event) => setForm((current) => ({ ...current, sort_order: Number(event.target.value) }))} /></label>
+            <label className="field">
+              <span>Mode de prix</span>
+              <select value={form.pricing_mode ?? "quote"} onChange={(event) => setForm((current) => ({ ...current, pricing_mode: event.target.value as "quote" | "fixed" }))}>
+                <option value="quote">Sur devis</option>
+                <option value="fixed">Prix fixe (reservation + paiement)</option>
+              </select>
+            </label>
+            <label className="field"><span>Frais de deplacement ($) — vide = reglage global</span><DollarInput value={form.travel_fee_cents ?? null} onChange={(value) => setForm((current) => ({ ...current, travel_fee_cents: value }))} /></label>
+            <label className="checkbox-row"><input checked={Boolean(Number(form.requires_license ?? 0))} onChange={(event) => setForm((current) => ({ ...current, requires_license: event.target.checked }))} type="checkbox" /><span>Licence requise (seuls les pros a licence validee voient la commande)</span></label>
+            <label className="checkbox-row"><input checked={Boolean(Number(form.urgent_allowed ?? 1))} onChange={(event) => setForm((current) => ({ ...current, urgent_allowed: event.target.checked }))} type="checkbox" /><span>Option urgence proposee</span></label>
+            <label className="field field-wide"><span>Note affichee au client (prix)</span><textarea value={form.pricing_note ?? ""} onChange={(event) => setForm((current) => ({ ...current, pricing_note: event.target.value || null }))} /></label>
           </div>
           <div className="edit-form-actions">
             <button className="ghost-button" onClick={onClose} type="button">Annuler</button>
@@ -565,6 +585,7 @@ export default function App() {
   const [servicesFilter, setServicesFilter] = useState({ q: "", category_id: "", status: "" });
   const [creatingService, setCreatingService] = useState(false);
   const [editingService, setEditingService] = useState<AdminService | null>(null);
+  const [itemsService, setItemsService] = useState<AdminService | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [loading, setLoading] = useState(false);
@@ -802,7 +823,8 @@ export default function App() {
     );
   }
 
-  const activeResource = activeSection !== "overview" && activeSection !== "platform" && activeSection !== "categories" && activeSection !== "services" ? (activeSection as ResourceKey) : null;
+  const activeResource = activeSection in RESOURCE_META ? (activeSection as ResourceKey) : null;
+  const notify = { onNotice: (message: string) => { setError(""); setNotice(message); }, onError: (message: string) => setError(message) };
   const activeFilters = activeResource ? filters[activeResource] : null;
 
   return (
@@ -843,7 +865,7 @@ export default function App() {
               onClick={() => setActiveSection(section)}
               type="button"
             >
-              <span>{section === "overview" ? "Pilotage" : section === "platform" ? "Configuration" : "Supervision"}</span>
+              <span>{section === "overview" || section === "revenue" ? "Pilotage" : section === "platform" || section === "pricing" ? "Configuration" : "Supervision"}</span>
               <strong>{SECTION_LABELS[section]}</strong>
             </button>
           ))}
@@ -978,6 +1000,10 @@ export default function App() {
         </section>
       ) : null}
 
+      {activeSection === "pricing" ? <PricingSettingsPanel auth={auth} {...notify} /> : null}
+      {activeSection === "revenue" ? <RevenuePanel auth={auth} {...notify} /> : null}
+      {activeSection === "providers" ? <ProvidersPanel auth={auth} {...notify} /> : null}
+
       {activeSection === "categories" ? (
         <section className="stack-form">
           <section className="panel">
@@ -1000,6 +1026,7 @@ export default function App() {
                       <th>Slug</th>
                       <th>Statut</th>
                       <th>Ordre</th>
+                      <th>Commission</th>
                       <th>Action</th>
                     </tr>
                   </thead>
@@ -1011,6 +1038,7 @@ export default function App() {
                         <td>{cat.slug}</td>
                         <td>{cat.status}</td>
                         <td>{cat.sort_order}</td>
+                        <td>{cat.commission_bps_override != null ? `${cat.commission_bps_override / 100} %` : "defaut"}</td>
                         <td>
                           <button className="secondary-button compact-button" onClick={() => setEditingCategory(cat)} type="button">Modifier</button>
                         </td>
@@ -1075,7 +1103,8 @@ export default function App() {
                       <th>Slug</th>
                       <th>Statut</th>
                       <th>Ordre</th>
-                      <th>Prix publi. (cents)</th>
+                      <th>Prix</th>
+                      <th>Prestations</th>
                       <th>Action</th>
                     </tr>
                   </thead>
@@ -1087,9 +1116,13 @@ export default function App() {
                         <td>{svc.slug}</td>
                         <td>{svc.status}</td>
                         <td>{svc.sort_order}</td>
-                        <td>{svc.base_publication_price_cents ?? "-"}</td>
+                        <td>{svc.pricing_mode === "fixed" ? "Prix fixe" : "Devis"}</td>
+                        <td>{svc.items_count ?? 0}</td>
                         <td>
-                          <button className="secondary-button compact-button" onClick={() => setEditingService(svc)} type="button">Modifier</button>
+                          <div className="button-group">
+                            <button className="secondary-button compact-button" onClick={() => setEditingService(svc)} type="button">Modifier</button>
+                            <button className="ghost-button compact-button" onClick={() => setItemsService(svc)} type="button">Prestations</button>
+                          </div>
                         </td>
                       </tr>
                     ))}
@@ -1157,6 +1190,12 @@ export default function App() {
         </section>
       ) : null}
 
+      <ServiceItemsDialog
+        auth={auth}
+        onClose={() => { setItemsService(null); void loadAdminServices(auth, servicesPage, servicesFilter); }}
+        service={itemsService}
+        {...notify}
+      />
       <EditDialog onClose={() => setEditState(null)} onSave={handleSaveEdit} state={editState} />
       <PlanCreateDialog onClose={() => setCreatingPlan(false)} onCreate={handleCreatePlan} open={creatingPlan} />
       <CategoryDialog
