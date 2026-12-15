@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { CategoryIcon, CATEGORY_ICON_KEYS } from "./CategoryIcon";
-import { DollarInput, PercentInput, PricingSettingsPanel, ProvidersPanel, RevenuePanel, ServiceItemsDialog } from "./FixedPricing";
+import { DollarInput, ImageField, PercentInput, PricingSettingsPanel, ProvidersPanel, resolveMediaUrl, RevenuePanel, ServiceItemsDialog } from "./FixedPricing";
 import { createAdminService, createCategory, getAdminServices, getCategories, getMyAdminAccess, getOverview, getPaginatedResource, getPlatformSettings, login, patchAdminService, patchCategory, patchPlatformSettings, patchResource, postResource } from "./lib/api";
 import type { AdminOverview, AdminService, AuthState, Category, PaginatedResult, PlatformSettings } from "./types";
 
@@ -471,12 +471,16 @@ function CategoryDialog({
 }
 
 function ServiceDialog({
+  auth,
   open,
   service,
   categories,
   onClose,
   onSave,
+  onError,
 }: {
+  auth: AuthState;
+  onError: (message: string) => void;
   open: boolean;
   service: AdminService | null;
   categories: Category[];
@@ -531,7 +535,7 @@ function ServiceDialog({
             <label className="field"><span>Nom *</span><input required value={form.name ?? ""} onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))} /></label>
             <label className="field"><span>Slug *</span><input required value={form.slug ?? ""} onChange={(event) => setForm((current) => ({ ...current, slug: event.target.value }))} /></label>
             <label className="field field-wide"><span>Description</span><textarea value={form.description ?? ""} onChange={(event) => setForm((current) => ({ ...current, description: event.target.value || null }))} /></label>
-            <label className="field"><span>URL image</span><input value={form.image_url ?? ""} onChange={(event) => setForm((current) => ({ ...current, image_url: event.target.value || null }))} /></label>
+            <ImageField auth={auth} label="Image du service" onChange={(url) => setForm((current) => ({ ...current, image_url: url }))} onError={onError} value={form.image_url} />
             <label className="field"><span>Titre marketing</span><input value={form.marketing_title ?? ""} onChange={(event) => setForm((current) => ({ ...current, marketing_title: event.target.value || null }))} /></label>
             <label className="field"><span>Etiquette prix</span><input placeholder="ex: A partir de 50$" value={form.price_label ?? ""} onChange={(event) => setForm((current) => ({ ...current, price_label: event.target.value || null }))} /></label>
             <label className="field"><span>Prix de base publication (cents)</span><input type="number" min={0} value={form.base_publication_price_cents ?? ""} onChange={(event) => setForm((current) => ({ ...current, base_publication_price_cents: event.target.value === "" ? null : Number(event.target.value) }))} /></label>
@@ -1098,6 +1102,7 @@ export default function App() {
                 <table className="resource-table">
                   <thead>
                     <tr>
+                      <th>Image</th>
                       <th>Nom</th>
                       <th>Categorie</th>
                       <th>Slug</th>
@@ -1111,6 +1116,7 @@ export default function App() {
                   <tbody>
                     {adminServices.map((svc) => (
                       <tr key={svc.id}>
+                        <td>{svc.image_url ? <img alt="" src={resolveMediaUrl(auth, svc.image_url)} style={{ width: 44, height: 44, objectFit: "cover", borderRadius: 8 }} /> : "-"}</td>
                         <td>{svc.name}</td>
                         <td>{svc.category_name ?? svc.category_id}</td>
                         <td>{svc.slug}</td>
@@ -1211,6 +1217,8 @@ export default function App() {
         open={editingCategory !== null}
       />
       <ServiceDialog
+        auth={auth}
+        onError={notify.onError}
         categories={categories}
         service={null}
         onClose={() => setCreatingService(false)}
@@ -1218,6 +1226,8 @@ export default function App() {
         open={creatingService}
       />
       <ServiceDialog
+        auth={auth}
+        onError={notify.onError}
         categories={categories}
         service={editingService}
         onClose={() => setEditingService(null)}

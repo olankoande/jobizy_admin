@@ -45,6 +45,79 @@ function PercentInput({ value, onChange }: { value: number | null | undefined; o
 
 export { DollarInput, PercentInput };
 
+/** Les images servies par le backend ont une URL relative ("/api/v1/media/..."). */
+export function resolveMediaUrl(auth: AuthState, url?: string | null) {
+  if (!url) return "";
+  if (!url.startsWith("/")) return url;
+  try {
+    return new URL(url, new URL(auth.apiBaseUrl).origin).toString();
+  } catch {
+    return url;
+  }
+}
+
+/** Reduit l'image a 1000 px max (JPEG) avant envoi, pour garder la base legere. */
+async function shrinkImage(file: File): Promise<{ mime: string; dataUrl: string }> {
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error("Lecture du fichier impossible"));
+    reader.readAsDataURL(file);
+  });
+  if (file.type === "image/svg+xml" || file.type === "image/gif") return { mime: file.type, dataUrl };
+  const image = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error("Image illisible"));
+    img.src = dataUrl;
+  });
+  const scale = Math.min(1, 1000 / Math.max(image.width, image.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(image.width * scale);
+  canvas.height = Math.round(image.height * scale);
+  const context = canvas.getContext("2d");
+  if (!context) return { mime: file.type, dataUrl };
+  context.fillStyle = "#ffffff";
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.drawImage(image, 0, 0, canvas.width, canvas.height);
+  return { mime: "image/jpeg", dataUrl: canvas.toDataURL("image/jpeg", 0.85) };
+}
+
+/** Champ image : apercu, upload vers le backend, ou URL saisie a la main. */
+export function ImageField({ auth, label, value, onChange, onError }: { auth: AuthState; label: string; value?: string | null; onChange: (url: string | null) => void; onError: (message: string) => void }) {
+  const [uploading, setUploading] = useState(false);
+  async function upload(file?: File | null) {
+    if (!file) return;
+    setUploading(true);
+    try {
+      const { mime, dataUrl } = await shrinkImage(file);
+      const response = await postResource<{ id: string; url: string }>(auth, "/admin/media", { filename: file.name, mime_type: mime, data_base64: dataUrl });
+      onChange(response.data.url);
+    } catch (error) {
+      onError(errorMessage(error, "Upload impossible"));
+    } finally {
+      setUploading(false);
+    }
+  }
+  const preview = resolveMediaUrl(auth, value);
+  return (
+    <div className="field field-wide">
+      <span>{label}</span>
+      <div style={{ display: "flex", gap: "0.75rem", alignItems: "center", flexWrap: "wrap" }}>
+        <div style={{ width: 72, height: 72, borderRadius: 10, border: "1px solid #e5e7eb", background: "#f9fafb", overflow: "hidden", display: "flex", alignItems: "center", justifyContent: "center", flex: "none" }}>
+          {preview ? <img alt="" src={preview} style={{ width: "100%", height: "100%", objectFit: "cover" }} /> : <small style={{ color: "#9ca3af" }}>Aucune</small>}
+        </div>
+        <label className="secondary-button compact-button" style={{ cursor: "pointer" }}>
+          {uploading ? "Envoi..." : "Televerser une image"}
+          <input accept="image/jpeg,image/png,image/webp,image/gif,image/svg+xml" disabled={uploading} hidden onChange={(event) => void upload(event.target.files?.[0])} type="file" />
+        </label>
+        {value ? <button className="ghost-button compact-button" onClick={() => onChange(null)} type="button">Retirer</button> : null}
+        <input placeholder="ou URL d'une image" style={{ flex: 1, minWidth: 180 }} value={value ?? ""} onChange={(event) => onChange(event.target.value || null)} />
+      </div>
+    </div>
+  );
+}
+
 // ── Tarification ───────────────────────────────────────────────────────────
 export function PricingSettingsPanel({ auth, onNotice, onError }: { auth: AuthState } & Notify) {
   const [settings, setSettings] = useState<PricingSettings | null>(null);
@@ -379,7 +452,6 @@ export function ServiceItemsDialog({ auth, service, onClose, onNotice, onError }
               <label className="field"><span>Quantite min.</span><input min={1} type="number" value={draft.min_quantity ?? 1} onChange={(event) => setDraft({ ...draft, min_quantity: Number(event.target.value) })} /></label>
               <label className="field"><span>Quantite max. (vide = illimite)</span><input min={1} type="number" value={draft.max_quantity ?? ""} onChange={(event) => setDraft({ ...draft, max_quantity: event.target.value === "" ? null : Number(event.target.value) })} /></label>
               <label className="field"><span>Pas</span><input min={1} type="number" value={draft.quantity_step ?? 1} onChange={(event) => setDraft({ ...draft, quantity_step: Number(event.target.value) })} /></label>
-              <label className="field"><span>URL image</span><input value={draft.image_url ?? ""} onChange={(event) => setDraft({ ...draft, image_url: event.target.value })} /></label>
               <label className="field"><span>Ordre</span><input type="number" value={draft.sort_order ?? 0} onChange={(event) => setDraft({ ...draft, sort_order: Number(event.target.value) })} /></label>
               <label className="field">
                 <span>Statut</span>
@@ -388,6 +460,7 @@ export function ServiceItemsDialog({ auth, service, onClose, onNotice, onError }
                   <option value="inactive">inactive</option>
                 </select>
               </label>
+              <ImageField auth={auth} label="Image de la prestation" onChange={(url) => setDraft({ ...draft, image_url: url })} onError={onError} value={draft.image_url} />
               <label className="field field-wide"><span>Description</span><textarea value={draft.description ?? ""} onChange={(event) => setDraft({ ...draft, description: event.target.value })} /></label>
               <div className="edit-form-actions">
                 <button className="ghost-button" onClick={() => setDraft(null)} type="button">Annuler</button>
@@ -399,10 +472,11 @@ export function ServiceItemsDialog({ auth, service, onClose, onNotice, onError }
           {items.length === 0 ? <p className="muted-line">Aucune prestation. Ajoutez-en pour que ce service soit reservable a prix fixe.</p> : (
             <div className="table-wrap">
               <table className="resource-table">
-                <thead><tr><th>Ordre</th><th>Nom</th><th>Unite</th><th>Prix</th><th>Min / max / pas</th><th>Statut</th><th>Action</th></tr></thead>
+                <thead><tr><th>Image</th><th>Ordre</th><th>Nom</th><th>Unite</th><th>Prix</th><th>Min / max / pas</th><th>Statut</th><th>Action</th></tr></thead>
                 <tbody>
                   {items.map((item) => (
                     <tr key={item.id}>
+                      <td>{item.image_url ? <img alt="" src={resolveMediaUrl(auth, item.image_url)} style={{ width: 44, height: 44, objectFit: "cover", borderRadius: 8 }} /> : "-"}</td>
                       <td>{item.sort_order}</td>
                       <td>{item.name}</td>
                       <td>{item.unit_label}</td>
