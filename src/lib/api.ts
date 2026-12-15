@@ -84,6 +84,10 @@ export async function getPaginatedResource<T>(auth: AuthState, path: string, que
   } satisfies PaginatedResult<T>;
 }
 
+export async function getResource<T>(auth: AuthState, path: string, query?: RequestOptions["query"]) {
+  return request<T>(auth, path, { query }).then((response) => response.data);
+}
+
 export async function patchResource<T>(auth: AuthState, path: string, body: unknown) {
   return request<T>(auth, path, { method: "PATCH", body });
 }
