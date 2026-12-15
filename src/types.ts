@@ -62,6 +62,11 @@ export type Category = {
   status: string;
   sort_order: number;
   commission_bps_override?: number | null;
+  // Version anglaise (vide = le site anglais affiche le texte français)
+  name_en?: string | null;
+  description_en?: string | null;
+  marketing_title_en?: string | null;
+  marketing_subtitle_en?: string | null;
 };
 
 export type AdminService = {
@@ -83,6 +88,11 @@ export type AdminService = {
   urgent_allowed?: boolean | number;
   pricing_note?: string | null;
   items_count?: number;
+  name_en?: string | null;
+  description_en?: string | null;
+  marketing_title_en?: string | null;
+  price_label_en?: string | null;
+  pricing_note_en?: string | null;
 };
 
 export type ServiceItem = {
@@ -99,6 +109,9 @@ export type ServiceItem = {
   quantity_step: number;
   status: string;
   sort_order: number;
+  name_en?: string | null;
+  description_en?: string | null;
+  unit_label_en?: string | null;
 };
 
 export type PricingSettings = {

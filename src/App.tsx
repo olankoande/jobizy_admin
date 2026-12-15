@@ -422,6 +422,11 @@ function CategoryDialog({
             <label className="field"><span>URL image</span><input value={form.image_url ?? ""} onChange={(event) => setForm((current) => ({ ...current, image_url: event.target.value }))} /></label>
             <label className="field"><span>Titre marketing</span><input value={form.marketing_title ?? ""} onChange={(event) => setForm((current) => ({ ...current, marketing_title: event.target.value }))} /></label>
             <label className="field"><span>Sous-titre marketing</span><input value={form.marketing_subtitle ?? ""} onChange={(event) => setForm((current) => ({ ...current, marketing_subtitle: event.target.value }))} /></label>
+            <p className="field field-wide translation-heading"><strong>Version anglaise (site en-CA)</strong><small>Laissez vide pour afficher le texte français sur le site anglais.</small></p>
+            <label className="field"><span>Nom (anglais)</span><input value={form.name_en ?? ""} onChange={(event) => setForm((current) => ({ ...current, name_en: event.target.value }))} /></label>
+            <label className="field"><span>Description (anglais)</span><textarea value={form.description_en ?? ""} onChange={(event) => setForm((current) => ({ ...current, description_en: event.target.value }))} /></label>
+            <label className="field"><span>Titre marketing (anglais)</span><input value={form.marketing_title_en ?? ""} onChange={(event) => setForm((current) => ({ ...current, marketing_title_en: event.target.value }))} /></label>
+            <label className="field"><span>Sous-titre marketing (anglais)</span><input value={form.marketing_subtitle_en ?? ""} onChange={(event) => setForm((current) => ({ ...current, marketing_subtitle_en: event.target.value }))} /></label>
             <label className="field">
               <span>Statut</span>
               <select value={form.status ?? "active"} onChange={(event) => setForm((current) => ({ ...current, status: event.target.value }))}>
@@ -558,6 +563,12 @@ function ServiceDialog({
             <label className="checkbox-row"><input checked={Boolean(Number(form.requires_license ?? 0))} onChange={(event) => setForm((current) => ({ ...current, requires_license: event.target.checked }))} type="checkbox" /><span>Licence requise (seuls les pros a licence validee voient la commande)</span></label>
             <label className="checkbox-row"><input checked={Boolean(Number(form.urgent_allowed ?? 1))} onChange={(event) => setForm((current) => ({ ...current, urgent_allowed: event.target.checked }))} type="checkbox" /><span>Option urgence proposee</span></label>
             <label className="field field-wide"><span>Note affichee au client (prix)</span><textarea value={form.pricing_note ?? ""} onChange={(event) => setForm((current) => ({ ...current, pricing_note: event.target.value || null }))} /></label>
+            <p className="field field-wide translation-heading"><strong>Version anglaise (site en-CA)</strong><small>Laissez vide pour afficher le texte français sur le site anglais.</small></p>
+            <label className="field"><span>Nom (anglais)</span><input value={form.name_en ?? ""} onChange={(event) => setForm((current) => ({ ...current, name_en: event.target.value }))} /></label>
+            <label className="field"><span>Titre marketing (anglais)</span><input value={form.marketing_title_en ?? ""} onChange={(event) => setForm((current) => ({ ...current, marketing_title_en: event.target.value }))} /></label>
+            <label className="field"><span>Etiquette prix (anglais)</span><input placeholder="ex: From $50" value={form.price_label_en ?? ""} onChange={(event) => setForm((current) => ({ ...current, price_label_en: event.target.value }))} /></label>
+            <label className="field field-wide"><span>Description (anglais)</span><textarea value={form.description_en ?? ""} onChange={(event) => setForm((current) => ({ ...current, description_en: event.target.value }))} /></label>
+            <label className="field field-wide"><span>Note affichee au client (anglais)</span><textarea value={form.pricing_note_en ?? ""} onChange={(event) => setForm((current) => ({ ...current, pricing_note_en: event.target.value }))} /></label>
           </div>
           <div className="edit-form-actions">
             <button className="ghost-button" onClick={onClose} type="button">Annuler</button>

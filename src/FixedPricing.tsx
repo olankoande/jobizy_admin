@@ -415,6 +415,9 @@ export function ServiceItemsDialog({ auth, service, onClose, onNotice, onError }
       quantity_step: Number(draft.quantity_step ?? 1),
       status: draft.status ?? "active",
       sort_order: Number(draft.sort_order ?? 0),
+      name_en: draft.name_en ?? "",
+      unit_label_en: draft.unit_label_en ?? "",
+      description_en: draft.description_en ?? "",
     };
     try {
       if (draft.id) await patchResource(auth, `/admin/service-items/${draft.id}`, payload);
@@ -462,6 +465,10 @@ export function ServiceItemsDialog({ auth, service, onClose, onNotice, onError }
               </label>
               <ImageField auth={auth} label="Image de la prestation" onChange={(url) => setDraft({ ...draft, image_url: url })} onError={onError} value={draft.image_url} />
               <label className="field field-wide"><span>Description</span><textarea value={draft.description ?? ""} onChange={(event) => setDraft({ ...draft, description: event.target.value })} /></label>
+              <p className="field field-wide translation-heading"><strong>Version anglaise (site en-CA)</strong><small>Laissez vide pour afficher le texte français sur le site anglais.</small></p>
+              <label className="field"><span>Nom (anglais)</span><input value={draft.name_en ?? ""} onChange={(event) => setDraft({ ...draft, name_en: event.target.value })} /></label>
+              <label className="field"><span>Unite (anglais, ex: item, hour)</span><input value={draft.unit_label_en ?? ""} onChange={(event) => setDraft({ ...draft, unit_label_en: event.target.value })} /></label>
+              <label className="field field-wide"><span>Description (anglais)</span><textarea value={draft.description_en ?? ""} onChange={(event) => setDraft({ ...draft, description_en: event.target.value })} /></label>
               <div className="edit-form-actions">
                 <button className="ghost-button" onClick={() => setDraft(null)} type="button">Annuler</button>
                 <button className="primary-button" disabled={saving || !draft.name} onClick={() => void saveDraft()} type="button">{saving ? "Enregistrement..." : "Enregistrer la prestation"}</button>
@@ -478,7 +485,7 @@ export function ServiceItemsDialog({ auth, service, onClose, onNotice, onError }
                     <tr key={item.id}>
                       <td>{item.image_url ? <img alt="" src={resolveMediaUrl(auth, item.image_url)} style={{ width: 44, height: 44, objectFit: "cover", borderRadius: 8 }} /> : "-"}</td>
                       <td>{item.sort_order}</td>
-                      <td>{item.name}</td>
+                      <td>{item.name}{item.name_en ? <small className="muted-line" style={{ display: "block" }}>EN : {item.name_en}</small> : <small style={{ display: "block", color: "#b45309" }}>EN manquant</small>}</td>
                       <td>{item.unit_label}</td>
                       <td>{money(item.unit_price_cents)}</td>
                       <td>{item.min_quantity} / {item.max_quantity ?? "∞"} / {item.quantity_step}</td>
