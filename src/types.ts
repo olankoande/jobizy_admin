@@ -193,3 +193,135 @@ export type AdminProviderProfile = {
   email: string;
   pending_payouts: number;
 };
+
+export type PaymentRow = {
+  id: string;
+  payment_type: string;
+  status: string;
+  amount_cents: number;
+  tax_amount_cents: number;
+  total_amount_cents: number;
+  refunded_amount_cents: number;
+  currency: string;
+  provider?: string | null;
+  provider_payment_intent_id?: string | null;
+  related_entity_type?: string | null;
+  related_entity_id?: string | null;
+  paid_at?: string | null;
+  created_at: string;
+  user_email: string;
+  user_name?: string | null;
+  invoice_number?: string | null;
+  invoice_pdf_url?: string | null;
+  related_label?: string | null;
+};
+
+export type PaymentSummary = {
+  collected_cents: number;
+  refunded_cents: number;
+  net_cents: number;
+  tax_cents: number;
+  collected_count: number;
+  pending_count: number;
+  pending_cents: number;
+  failed_count: number;
+  refunded_count: number;
+  total_count: number;
+  by_type: Array<{ payment_type: string; count: number; net_cents: number }>;
+  daily: Array<{ day: string; collected_cents: number; count: number }>;
+  payouts: {
+    pending_cents: number;
+    pending_count: number;
+    blocked_cents: number;
+    blocked_count: number;
+    transferred_cents: number;
+    transferred_count: number;
+    error_count: number;
+  };
+};
+
+export type PaymentDetail = {
+  payment: PaymentRow & {
+    user_first_name?: string | null;
+    user_last_name?: string | null;
+    user_phone?: string | null;
+    provider_checkout_session_id?: string | null;
+    invoice_issued_at?: string | null;
+    updated_at?: string | null;
+  };
+  request: null | {
+    id: string;
+    title: string;
+    status: string;
+    pricing_mode?: string | null;
+    desired_date?: string | null;
+    subtotal_cents?: number | null;
+    urgent_surcharge_cents?: number | null;
+    travel_fee_cents?: number | null;
+    client_service_fee_cents?: number | null;
+    discount_cents?: number | null;
+    tax_cents?: number | null;
+    total_cents?: number | null;
+    commission_rate_bps?: number | null;
+    commission_cents?: number | null;
+    travel_margin_cents?: number | null;
+    provider_payout_cents?: number | null;
+    service_name?: string | null;
+    zone_name?: string | null;
+  };
+  mission: null | {
+    id: string;
+    status: string;
+    payout_status: string;
+    provider_payout_cents?: number | null;
+    stripe_transfer_id?: string | null;
+    payout_at?: string | null;
+    payout_error?: string | null;
+    provider_profile_id: string;
+    provider_name?: string | null;
+    provider_business_name?: string | null;
+    provider_payouts_enabled?: number | boolean;
+    provider_stripe_connected?: number | boolean;
+    provider_email?: string | null;
+  };
+  subscription: null | { id: string; status: string; created_at?: string | null; ends_at?: string | null; plan_name?: string | null; plan_code?: string | null };
+  stripe_payment_url: string | null;
+  stripe_transfer_url: string | null;
+};
+
+export type PayoutRow = {
+  id: string;
+  mission_status: string;
+  payout_status: string;
+  provider_payout_cents?: number | null;
+  stripe_transfer_id?: string | null;
+  stripe_transfer_url?: string | null;
+  payout_at?: string | null;
+  payout_error?: string | null;
+  completed_at?: string | null;
+  created_at: string;
+  request_id?: string | null;
+  request_title?: string | null;
+  payment_id?: string | null;
+  provider_profile_id: string;
+  provider_name?: string | null;
+  provider_business_name?: string | null;
+  payouts_enabled: number | boolean;
+  stripe_connected: number | boolean;
+  provider_email: string;
+};
+
+export type ConnectStatus = {
+  connected: boolean;
+  business_type: string | null;
+  details_submitted: boolean;
+  charges_enabled: boolean;
+  payouts_enabled: boolean;
+  requirements_due: string[];
+  requirements_pending: string[];
+  disabled_reason: string | null;
+  current_deadline: string | null;
+  stripe_account_id: string | null;
+  stripe_account_url: string | null;
+  live: boolean;
+};
