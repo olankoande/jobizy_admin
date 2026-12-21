@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { getResource, patchResource, postResource } from "./lib/api";
-import type { AdminProviderProfile, AdminService, AuthState, FixedOrder, PricingSettings, RevenueReport, ServiceItem } from "./types";
+import { formatDate } from "./lib/format";
+import type { AdminProviderProfile, AdminService, AuthState, ConnectStatus, FixedOrder, PricingSettings, RevenueReport, ServiceItem } from "./types";
+import { DetailRow, Drawer, EmptyState, Icon, PageHeader, Pill, StatCard, StatusPill } from "./ui";
 
 type Notify = { onNotice: (message: string) => void; onError: (message: string) => void };
 
@@ -127,7 +129,7 @@ export function PricingSettingsPanel({ auth, onNotice, onError }: { auth: AuthSt
     getResource<PricingSettings>(auth, "/admin/pricing-settings").then(setSettings).catch((error) => onError(errorMessage(error, "Chargement impossible")));
   }, [auth]);
 
-  if (!settings) return <section className="panel"><p className="muted-line">Chargement de la tarification...</p></section>;
+  if (!settings) return <div className="page-stack"><PageHeader eyebrow="Configuration" title="Tarification" /><div className="skeleton-stack"><span /><span /><span /></div></div>;
 
   const set = (patch: Partial<PricingSettings>) => setSettings((current) => (current ? { ...current, ...patch } : current));
 
@@ -146,32 +148,48 @@ export function PricingSettingsPanel({ auth, onNotice, onError }: { auth: AuthSt
   }
 
   return (
-    <section className="panel">
-      <div className="panel-header">
-        <div>
-          <p className="eyebrow">Services a prix fixe</p>
-          <h2>Tarification et revenus</h2>
-          <p>Ces reglages s'appliquent a toutes les nouvelles commandes. Les commandes deja payees gardent leurs montants.</p>
+    <div className="page-stack">
+      <PageHeader
+        actions={<button className="primary-button" disabled={saving} onClick={() => void save()} type="button">{saving ? "Enregistrement..." : "Enregistrer"}</button>}
+        description="Ces réglages s'appliquent aux nouvelles commandes à prix fixe. Les commandes déjà payées gardent leurs montants."
+        eyebrow="Configuration"
+        title="Tarification"
+      />
+      <section className="panel">
+        <div className="panel-header"><div><h2>Réservations</h2><p>Ouverture des commandes à prix fixe et taxes.</p></div></div>
+        <div className="edit-form-grid">
+          <label className="switch-row"><input checked={settings.fixed_orders_enabled} onChange={(event) => set({ fixed_orders_enabled: event.target.checked })} type="checkbox" /><span><strong>Réservations à prix fixe ouvertes</strong><small>Les clients peuvent commander et payer en ligne.</small></span></label>
+          <label className="switch-row"><input checked={settings.stripe_tax_enabled} onChange={(event) => set({ stripe_tax_enabled: event.target.checked })} type="checkbox" /><span><strong>Taxes calculées par Stripe Tax</strong><small>À activer d'abord dans le tableau de bord Stripe.</small></span></label>
         </div>
-        <button className="primary-button" disabled={saving} onClick={() => void save()} type="button">{saving ? "Enregistrement..." : "Enregistrer"}</button>
-      </div>
-      <div className="edit-form-grid">
-        <label className="checkbox-row"><input checked={settings.fixed_orders_enabled} onChange={(event) => set({ fixed_orders_enabled: event.target.checked })} type="checkbox" /><span>Reservations a prix fixe ouvertes</span></label>
-        <label className="checkbox-row"><input checked={settings.stripe_tax_enabled} onChange={(event) => set({ stripe_tax_enabled: event.target.checked })} type="checkbox" /><span>Taxes calculees par Stripe Tax (a activer d'abord dans Stripe)</span></label>
-        <label className="field"><span>Commission prestataire (%)</span><PercentInput value={settings.provider_commission_bps} onChange={(value) => set({ provider_commission_bps: value ?? 0 })} /></label>
-        <label className="field"><span>Frais de service client (%)</span><PercentInput value={settings.client_service_fee_bps} onChange={(value) => set({ client_service_fee_bps: value ?? 0 })} /></label>
-        <label className="field"><span>Supplement urgence (%)</span><PercentInput value={settings.urgent_surcharge_bps} onChange={(value) => set({ urgent_surcharge_bps: value ?? 0 })} /></label>
-        <label className="field"><span>Deplacement : forfait ($)</span><DollarInput value={settings.travel_base_fee_cents} onChange={(value) => set({ travel_base_fee_cents: value ?? 0 })} /></label>
-        <label className="field"><span>Deplacement : km inclus</span><input min={0} type="number" value={settings.travel_included_km} onChange={(event) => set({ travel_included_km: Number(event.target.value) })} /></label>
-        <label className="field"><span>Deplacement : prix par km supplementaire ($)</span><DollarInput value={settings.travel_per_km_cents} onChange={(value) => set({ travel_per_km_cents: value ?? 0 })} /></label>
-        <label className="field"><span>Marge Jobizy sur le deplacement (%)</span><PercentInput value={settings.travel_margin_bps} onChange={(value) => set({ travel_margin_bps: value ?? 0 })} /></label>
-        <label className="field"><span>Delai pour choisir un prestataire (heures)</span><input min={1} type="number" value={settings.selection_window_hours} onChange={(event) => set({ selection_window_hours: Number(event.target.value) })} /></label>
-        <label className="field"><span>Annulation gratuite jusqu'a (heures avant)</span><input min={0} type="number" value={settings.full_refund_hours_before} onChange={(event) => set({ full_refund_hours_before: Number(event.target.value) })} /></label>
-        <label className="field"><span>Remboursement si annulation tardive (%)</span><PercentInput value={settings.late_cancel_refund_bps} onChange={(value) => set({ late_cancel_refund_bps: value ?? 0 })} /></label>
-        <label className="field"><span>Delai avant versement au prestataire (heures)</span><input min={0} type="number" value={settings.payout_delay_hours} onChange={(event) => set({ payout_delay_hours: Number(event.target.value) })} /></label>
-      </div>
-      <p className="muted-line">Commission par categorie : modifiable dans Categories. Prix et unites des prestations : bouton « Prestations » dans Services. Prix des plans : module Plans.</p>
-    </section>
+      </section>
+      <section className="panel">
+        <div className="panel-header"><div><h2>Revenus Jobizy</h2><p>Commission prélevée sur le prestataire et frais facturés au client.</p></div></div>
+        <div className="edit-form-grid">
+          <label className="field"><span>Commission prestataire (%)</span><PercentInput value={settings.provider_commission_bps} onChange={(value) => set({ provider_commission_bps: value ?? 0 })} /></label>
+          <label className="field"><span>Frais de service client (%)</span><PercentInput value={settings.client_service_fee_bps} onChange={(value) => set({ client_service_fee_bps: value ?? 0 })} /></label>
+          <label className="field"><span>Supplément urgence (%)</span><PercentInput value={settings.urgent_surcharge_bps} onChange={(value) => set({ urgent_surcharge_bps: value ?? 0 })} /></label>
+        </div>
+      </section>
+      <section className="panel">
+        <div className="panel-header"><div><h2>Déplacement</h2><p>Forfait, kilomètres inclus et marge Jobizy sur les frais de déplacement.</p></div></div>
+        <div className="edit-form-grid">
+          <label className="field"><span>Forfait ($)</span><DollarInput value={settings.travel_base_fee_cents} onChange={(value) => set({ travel_base_fee_cents: value ?? 0 })} /></label>
+          <label className="field"><span>Kilomètres inclus</span><input min={0} type="number" value={settings.travel_included_km} onChange={(event) => set({ travel_included_km: Number(event.target.value) })} /></label>
+          <label className="field"><span>Prix par km supplémentaire ($)</span><DollarInput value={settings.travel_per_km_cents} onChange={(value) => set({ travel_per_km_cents: value ?? 0 })} /></label>
+          <label className="field"><span>Marge Jobizy sur le déplacement (%)</span><PercentInput value={settings.travel_margin_bps} onChange={(value) => set({ travel_margin_bps: value ?? 0 })} /></label>
+        </div>
+      </section>
+      <section className="panel">
+        <div className="panel-header"><div><h2>Délais, annulations et versements</h2><p>Règles appliquées après le paiement du client.</p></div></div>
+        <div className="edit-form-grid">
+          <label className="field"><span>Délai pour choisir un prestataire (heures)</span><input min={1} type="number" value={settings.selection_window_hours} onChange={(event) => set({ selection_window_hours: Number(event.target.value) })} /></label>
+          <label className="field"><span>Annulation gratuite jusqu'à (heures avant)</span><input min={0} type="number" value={settings.full_refund_hours_before} onChange={(event) => set({ full_refund_hours_before: Number(event.target.value) })} /></label>
+          <label className="field"><span>Remboursement si annulation tardive (%)</span><PercentInput value={settings.late_cancel_refund_bps} onChange={(value) => set({ late_cancel_refund_bps: value ?? 0 })} /></label>
+          <label className="field"><span>Délai avant versement au prestataire (heures)</span><input min={0} type="number" value={settings.payout_delay_hours} onChange={(event) => set({ payout_delay_hours: Number(event.target.value) })} /></label>
+        </div>
+      </section>
+      <p className="muted-line">Commission par catégorie : dans Catégories. Prix et unités des prestations : bouton « Prestations » dans Services. Prix des plans : module Plans.</p>
+    </div>
   );
 }
 
@@ -218,39 +236,48 @@ export function RevenuePanel({ auth, onNotice, onError }: { auth: AuthState } & 
 
   const months = report?.months ?? [];
   const total = months.reduce((sum, month) => sum + month.platform_revenue_cents, 0);
+  const gross = months.reduce((sum, month) => sum + month.gross_cents, 0);
+  const paidOut = months.reduce((sum, month) => sum + month.payouts_cents, 0);
 
   return (
-    <section className="stack-form">
-      <section className="panel">
-        <div className="panel-header">
-          <div>
-            <h2>Revenus Jobizy (12 derniers mois)</h2>
-            <p>Revenu plateforme : {money(total)}. Versements en attente : {money(report?.pending_payouts_cents)} ({report?.pending_payouts_count ?? 0} mission(s)).</p>
-          </div>
-          <button className="secondary-button" onClick={() => void load()} type="button">Recharger</button>
-        </div>
+    <div className="page-stack">
+      <PageHeader
+        actions={<button className="ghost-button" onClick={() => void load()} type="button"><Icon name="refresh" size={16} />Actualiser</button>}
+        description="Revenu de la plateforme mois par mois et suivi des commandes à prix fixe."
+        eyebrow="Pilotage"
+        title="Revenus et commandes"
+      />
+      <section className="stat-grid">
+        <StatCard detail="12 derniers mois" icon="chart" label="Revenu Jobizy" tone="brand" value={money(total)} />
+        <StatCard detail="Commandes à prix fixe" icon="card" label="Encaissé" tone="info" value={money(gross)} />
+        <StatCard detail="12 derniers mois" icon="bank" label="Versé aux pros" tone="success" value={money(paidOut)} />
+        <StatCard detail={`${report?.pending_payouts_count ?? 0} mission(s)`} icon="clock" label="Versements en attente" tone="warning" value={money(report?.pending_payouts_cents)} />
+      </section>
+
+      <section className="panel panel-flush">
+        <div className="panel-header panel-header-padded"><div><h2>Revenu par mois</h2><p>Commission, frais client, marge de déplacement, abonnements et publications.</p></div></div>
         <div className="table-wrap">
-          <table className="resource-table">
+          <table className="resource-table table-dense">
             <thead>
               <tr>
-                <th>Mois</th><th>Commandes</th><th>Encaisse</th><th>Commission</th><th>Frais client</th><th>Marge depl.</th><th>Abonnements pro</th><th>Abonnements client</th><th>Publications</th><th>Rembourse</th><th>Verse aux pros</th><th>Revenu Jobizy</th>
+                <th>Mois</th><th className="num">Commandes</th><th className="num">Encaissé</th><th className="num">Commission</th><th className="num">Frais client</th><th className="num">Marge dépl.</th><th className="num">Abo. pro</th><th className="num">Abo. client</th><th className="num">Publications</th><th className="num">Remboursé</th><th className="num">Versé aux pros</th><th className="num">Revenu Jobizy</th>
               </tr>
             </thead>
             <tbody>
               {months.slice().reverse().map((month) => (
                 <tr key={month.month}>
-                  <td>{month.month}</td>
-                  <td>{month.orders}</td>
-                  <td>{money(month.gross_cents)}</td>
-                  <td>{money(month.commission_cents)}</td>
-                  <td>{money(month.client_fee_cents)}</td>
-                  <td>{money(month.travel_margin_cents)}</td>
-                  <td>{money(month.provider_subscription_cents)}</td>
-                  <td>{money(month.client_subscription_cents)}</td>
-                  <td>{money(month.publication_fee_cents)}</td>
-                  <td>{money(month.refunded_cents)}</td>
-                  <td>{money(month.payouts_cents)}</td>
-                  <td><strong>{money(month.platform_revenue_cents)}</strong></td>
+                  <td className="cell-primary">{new Date(`${month.month}-15T12:00:00`).toLocaleDateString("fr-CA", { month: "long", year: "numeric" })}</td>
+                  <td className="num">{month.orders}</td>
+                  <td className="num">{money(month.gross_cents)}</td>
+                  <td className="num">{money(month.commission_cents)}</td>
+                  <td className="num">{money(month.client_fee_cents)}</td>
+                  <td className="num">{money(month.travel_margin_cents)}</td>
+                  <td className="num">{money(month.provider_subscription_cents)}</td>
+                  <td className="num">{money(month.client_subscription_cents)}</td>
+                  <td className="num">{money(month.publication_fee_cents)}</td>
+                  <td className="num">{month.refunded_cents ? <span className="text-danger">{money(month.refunded_cents)}</span> : money(0)}</td>
+                  <td className="num">{money(month.payouts_cents)}</td>
+                  <td className="num"><strong>{money(month.platform_revenue_cents)}</strong></td>
                 </tr>
               ))}
             </tbody>
@@ -258,47 +285,44 @@ export function RevenuePanel({ auth, onNotice, onError }: { auth: AuthState } & 
         </div>
       </section>
 
-      <section className="panel">
-        <div className="panel-header">
+      <section className="panel panel-flush">
+        <div className="panel-header panel-header-padded">
           <div>
-            <h2>Commandes a prix fixe</h2>
-            <p>{orders.length} commande(s). Versement : envoie la part du prestataire maintenant. Bloquer : suspend le versement automatique.</p>
+            <h2>Commandes à prix fixe</h2>
+            <p>{orders.length} commande(s). « Verser » envoie la part du prestataire maintenant ; « Bloquer » suspend le versement automatique.</p>
           </div>
         </div>
-        {orders.length === 0 ? <p className="muted-line">Aucune commande pour l'instant.</p> : (
+        {orders.length === 0 ? <EmptyState icon="card" title="Aucune commande pour l'instant" /> : (
           <div className="table-wrap">
             <table className="resource-table">
               <thead>
-                <tr><th>Date</th><th>Service</th><th>Client</th><th>Statut</th><th>Paiement</th><th>Total</th><th>Commission</th><th>Prestataire</th><th>Part pro</th><th>Versement</th><th>Actions</th></tr>
+                <tr><th>Commande</th><th>Client</th><th>Statut</th><th>Paiement</th><th className="num">Total</th><th className="num">Commission</th><th>Prestataire</th><th className="num">Part pro</th><th>Versement</th><th /></tr>
               </thead>
               <tbody>
                 {orders.map((order) => (
                   <tr key={order.id}>
-                    <td>{new Date(order.created_at).toLocaleDateString("fr-CA")}</td>
-                    <td>{order.service_name}<br /><small>{order.zone_name}</small></td>
-                    <td>{order.client_email}</td>
-                    <td>{order.status}{order.mission_status ? <><br /><small>mission : {order.mission_status}</small></> : null}</td>
-                    <td>{order.payment_status ?? "-"}{order.refunded_amount_cents ? <><br /><small>rembourse {money(order.refunded_amount_cents)}</small></> : null}</td>
-                    <td>{money(order.paid_cents ?? order.total_cents)}</td>
-                    <td>{money(order.commission_cents)}</td>
-                    <td>{order.provider_name ?? "-"}</td>
-                    <td>{money(order.provider_payout_cents)}</td>
-                    <td>{order.payout_status ?? "-"}{order.payout_error ? <><br /><small title={order.payout_error}>erreur</small></> : null}</td>
-                    <td>
-                      <div className="button-group">
-                        {order.mission_id && (order.payout_status === "pending") ? (
-                          <>
-                            <button className="secondary-button compact-button" disabled={busy !== null} onClick={() => void act(`pay-${order.id}`, () => postResource(auth, `/admin/missions/${order.mission_id}/payout`), "Versement envoye.")} type="button">Verser</button>
-                            <button className="ghost-button compact-button" disabled={busy !== null} onClick={() => void act(`hold-${order.id}`, () => postResource(auth, `/admin/missions/${order.mission_id}/payout-hold`, { blocked: true }), "Versement bloque.")} type="button">Bloquer</button>
-                          </>
-                        ) : null}
-                        {order.mission_id && order.payout_status === "blocked" ? (
-                          <button className="ghost-button compact-button" disabled={busy !== null} onClick={() => void act(`unhold-${order.id}`, () => postResource(auth, `/admin/missions/${order.mission_id}/payout-hold`, { blocked: false }), "Versement debloque.")} type="button">Debloquer</button>
-                        ) : null}
-                        {order.payment_status === "paid" || order.payment_status === "partially_refunded" ? (
-                          <button className="ghost-button compact-button" disabled={busy !== null} onClick={() => refund(order)} type="button">Rembourser</button>
-                        ) : null}
-                      </div>
+                    <td><div className="cell-primary cell-truncate">{order.service_name}</div><div className="cell-secondary">{new Date(order.created_at).toLocaleDateString("fr-CA")} · {order.zone_name}</div></td>
+                    <td className="cell-secondary">{order.client_email}</td>
+                    <td><StatusPill status={order.status} />{order.mission_status ? <div className="cell-secondary">Mission : <StatusPill status={order.mission_status} /></div> : null}</td>
+                    <td><StatusPill status={order.payment_status ?? null} />{order.refunded_amount_cents ? <div className="cell-secondary text-danger">− {money(order.refunded_amount_cents)}</div> : null}</td>
+                    <td className="num"><strong>{money(order.paid_cents ?? order.total_cents)}</strong></td>
+                    <td className="num">{money(order.commission_cents)}</td>
+                    <td>{order.provider_name ?? <span className="cell-secondary">—</span>}</td>
+                    <td className="num">{money(order.provider_payout_cents)}</td>
+                    <td>{order.payout_status ? <StatusPill status={order.payout_status} /> : <span className="cell-secondary">—</span>}{order.payout_error ? <div className="cell-error" title={order.payout_error}>{order.payout_error}</div> : null}</td>
+                    <td className="cell-actions">
+                      {order.mission_id && order.payout_status === "pending" ? (
+                        <>
+                          <button className="secondary-button compact-button" disabled={busy !== null} onClick={() => void act(`pay-${order.id}`, () => postResource(auth, `/admin/missions/${order.mission_id}/payout`), "Versement envoyé.")} type="button">Verser</button>
+                          <button className="ghost-button compact-button" disabled={busy !== null} onClick={() => void act(`hold-${order.id}`, () => postResource(auth, `/admin/missions/${order.mission_id}/payout-hold`, { blocked: true }), "Versement bloqué.")} type="button">Bloquer</button>
+                        </>
+                      ) : null}
+                      {order.mission_id && order.payout_status === "blocked" ? (
+                        <button className="ghost-button compact-button" disabled={busy !== null} onClick={() => void act(`unhold-${order.id}`, () => postResource(auth, `/admin/missions/${order.mission_id}/payout-hold`, { blocked: false }), "Versement débloqué.")} type="button">Débloquer</button>
+                      ) : null}
+                      {order.payment_status === "paid" || order.payment_status === "partially_refunded" ? (
+                        <button className="ghost-button compact-button" disabled={busy !== null} onClick={() => refund(order)} type="button">Rembourser</button>
+                      ) : null}
                     </td>
                   </tr>
                 ))}
@@ -307,14 +331,82 @@ export function RevenuePanel({ auth, onNotice, onError }: { auth: AuthState } & 
           </div>
         )}
       </section>
-    </section>
+    </div>
   );
 }
 
 // ── Prestataires : licences et versements ────────────────────────────────────
+const REQUIREMENT_LABELS: Record<string, string> = {
+  "external_account": "Compte bancaire",
+  "individual.verification.document": "Pièce d'identité",
+  "individual.id_number": "Numéro d'assurance sociale",
+  "individual.dob.day": "Date de naissance",
+  "individual.address.line1": "Adresse",
+  "tos_acceptance.date": "Acceptation des conditions Stripe",
+  "business_profile.url": "Site web ou description",
+};
+
+function requirementLabel(code: string) {
+  return REQUIREMENT_LABELS[code] ?? code.replace(/^individual\./, "").replace(/[._]/g, " ");
+}
+
+function ConnectDrawer({ auth, provider, onClose, onError }: { auth: AuthState; provider: AdminProviderProfile | null; onClose: () => void; onError: (message: string) => void }) {
+  const [status, setStatus] = useState<ConnectStatus | null>(null);
+
+  useEffect(() => {
+    setStatus(null);
+    if (!provider) return;
+    getResource<ConnectStatus>(auth, `/admin/provider-profiles/${provider.id}/connect-status`).then(setStatus).catch((error) => onError(errorMessage(error, "Statut Stripe indisponible")));
+  }, [auth, provider?.id]);
+
+  const state = !status ? null : !status.connected ? { tone: "danger" as const, label: "Non configuré" } : status.payouts_enabled ? { tone: "success" as const, label: "Versements actifs" } : status.details_submitted ? { tone: "warning" as const, label: "En vérification" } : { tone: "warning" as const, label: "Inscription incomplète" };
+
+  return (
+    <Drawer
+      footer={status?.stripe_account_url ? <a className="ghost-button" href={status.stripe_account_url} rel="noreferrer" target="_blank"><Icon name="external" size={16} />Ouvrir dans Stripe</a> : null}
+      onClose={onClose}
+      open={provider !== null}
+      subtitle={provider?.email}
+      title={provider?.display_name ?? provider?.business_name ?? "Prestataire"}
+    >
+      {!status ? <div className="skeleton-stack"><span /><span /><span /></div> : (
+        <>
+          <div className="drawer-status-row">
+            {state ? <Pill tone={state.tone}>{state.label}</Pill> : null}
+            {!status.live ? <Pill tone="neutral">Dernière valeur connue</Pill> : null}
+          </div>
+          <section className="detail-section">
+            <h3>Compte Stripe Connect</h3>
+            <DetailRow label="Compte">{status.stripe_account_id ? <code>{status.stripe_account_id}</code> : "Aucun"}</DetailRow>
+            <DetailRow label="Type">{status.business_type === "individual" ? "Particulier" : status.business_type ?? "—"}</DetailRow>
+            <DetailRow label="Informations soumises">{status.details_submitted ? <Pill tone="success">Oui</Pill> : <Pill tone="warning">Non</Pill>}</DetailRow>
+            <DetailRow label="Versements">{status.payouts_enabled ? <Pill tone="success">Activés</Pill> : <Pill tone="danger">Désactivés</Pill>}</DetailRow>
+            {status.disabled_reason ? <DetailRow label="Raison du blocage"><code>{status.disabled_reason}</code></DetailRow> : null}
+            {status.current_deadline ? <DetailRow label="Date limite">{formatDate(status.current_deadline)}</DetailRow> : null}
+          </section>
+          {status.requirements_due.length > 0 ? (
+            <section className="detail-section">
+              <h3>À fournir par le prestataire</h3>
+              <ul className="requirement-list">{status.requirements_due.map((code) => <li key={code}><Icon name="alert" size={16} />{requirementLabel(code)}</li>)}</ul>
+            </section>
+          ) : null}
+          {status.requirements_pending.length > 0 ? (
+            <section className="detail-section">
+              <h3>En cours de vérification chez Stripe</h3>
+              <ul className="requirement-list requirement-list-pending">{status.requirements_pending.map((code) => <li key={code}><Icon name="clock" size={16} />{requirementLabel(code)}</li>)}</ul>
+            </section>
+          ) : null}
+          {!status.connected ? <p className="muted-line">Le prestataire doit configurer ses versements depuis son espace : Pro › Paramètres › Versements.</p> : null}
+        </>
+      )}
+    </Drawer>
+  );
+}
+
 export function ProvidersPanel({ auth, onNotice, onError }: { auth: AuthState } & Notify) {
   const [rows, setRows] = useState<AdminProviderProfile[]>([]);
   const [search, setSearch] = useState("");
+  const [connectFor, setConnectFor] = useState<AdminProviderProfile | null>(null);
 
   async function load(q = search) {
     try {
@@ -328,55 +420,65 @@ export function ProvidersPanel({ auth, onNotice, onError }: { auth: AuthState } 
 
   async function toggleLicense(row: AdminProviderProfile) {
     const next = !isOn(row.license_verified);
-    const note = next ? window.prompt("Note (numero de licence, RBQ, assurance...)", row.license_note ?? "") : row.license_note;
+    const note = next ? window.prompt("Note (numéro de licence, RBQ, assurance...)", row.license_note ?? "") : row.license_note;
+    if (next && note === null) return;
     try {
       await patchResource(auth, `/admin/provider-profiles/${row.id}`, { license_verified: next, license_note: note ?? null });
-      onNotice(next ? "Licence marquee comme verifiee." : "Licence retiree.");
+      onNotice(next ? "Licence marquée comme vérifiée." : "Licence retirée.");
       await load();
     } catch (error) {
-      onError(errorMessage(error, "Mise a jour impossible"));
+      onError(errorMessage(error, "Mise à jour impossible"));
     }
   }
 
+  const ready = rows.filter((row) => isOn(row.payouts_enabled)).length;
+  const incomplete = rows.filter((row) => isOn(row.stripe_connected) && !isOn(row.payouts_enabled)).length;
+  const missing = rows.filter((row) => !isOn(row.stripe_connected)).length;
+
   return (
-    <section className="panel">
-      <div className="panel-header">
-        <div>
-          <h2>Prestataires</h2>
-          <p>Licences (obligatoires pour les services marques « licence requise ») et etat des versements Stripe.</p>
-        </div>
-      </div>
-      <div className="filter-stack">
-        <label className="field"><span>Recherche</span><input placeholder="Nom, entreprise, email..." value={search} onChange={(event) => setSearch(event.target.value)} /></label>
-        <div className="button-group filter-actions"><button className="primary-button" onClick={() => void load()} type="button">Appliquer</button></div>
-      </div>
-      <div className="table-wrap">
-        <table className="resource-table">
-          <thead>
-            <tr><th>Prestataire</th><th>Email</th><th>Statut</th><th>Licence</th><th>Note licence</th><th>Stripe</th><th>Versements</th><th>En attente</th><th>Action</th></tr>
-          </thead>
-          <tbody>
-            {rows.map((row) => (
-              <tr key={row.id}>
-                <td>{row.display_name ?? row.business_name ?? "-"}</td>
-                <td>{row.email}</td>
-                <td>{row.provider_status ?? "-"}</td>
-                <td>{isOn(row.license_verified) ? "Verifiee" : "Non"}</td>
-                <td>{row.license_note ?? "-"}</td>
-                <td>{isOn(row.stripe_connected) ? "Connecte" : "Non"}</td>
-                <td>{isOn(row.payouts_enabled) ? "Actifs" : "Inactifs"}</td>
-                <td>{row.pending_payouts}</td>
-                <td>
-                  <button className="secondary-button compact-button" onClick={() => void toggleLicense(row)} type="button">
-                    {isOn(row.license_verified) ? "Retirer licence" : "Valider licence"}
-                  </button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </section>
+    <div className="page-stack">
+      <PageHeader description="Licences (obligatoires pour les services « licence requise ») et état des comptes de versement Stripe Connect." eyebrow="Comptes" title="Prestataires" />
+      <section className="stat-grid stat-grid-3">
+        <StatCard detail="Peuvent recevoir leurs versements" icon="check" label="Stripe actif" tone="success" value={ready} />
+        <StatCard detail="Inscription Stripe à terminer" icon="clock" label="Incomplets" tone="warning" value={incomplete} />
+        <StatCard detail="Aucun compte de versement" icon="alert" label="Non configurés" tone="danger" value={missing} />
+      </section>
+      <section className="panel panel-flush">
+        <form className="toolbar" onSubmit={(event) => { event.preventDefault(); void load(); }}>
+          <label className="search-box"><Icon name="search" size={16} /><input placeholder="Nom, entreprise, courriel..." value={search} onChange={(event) => setSearch(event.target.value)} /></label>
+          <button className="secondary-button compact-button" type="submit">Rechercher</button>
+        </form>
+        {rows.length === 0 ? <EmptyState icon="tool" title="Aucun prestataire trouvé" /> : (
+          <div className="table-wrap">
+            <table className="resource-table">
+              <thead>
+                <tr><th>Prestataire</th><th>Statut</th><th>Licence</th><th>Stripe Connect</th><th className="num">Versements en attente</th><th /></tr>
+              </thead>
+              <tbody>
+                {rows.map((row) => (
+                  <tr key={row.id}>
+                    <td><div className="cell-primary">{row.display_name ?? row.business_name ?? "—"}</div><div className="cell-secondary">{row.email}</div></td>
+                    <td><StatusPill status={row.provider_status ?? null} /></td>
+                    <td>{isOn(row.license_verified) ? <Pill tone="success">Vérifiée</Pill> : <Pill tone="neutral">Non vérifiée</Pill>}{row.license_note ? <div className="cell-secondary cell-truncate" title={row.license_note}>{row.license_note}</div> : null}</td>
+                    <td>
+                      <button className="pill-button" onClick={() => setConnectFor(row)} title="Voir le détail Stripe" type="button">
+                        {isOn(row.payouts_enabled) ? <Pill tone="success">Versements actifs</Pill> : isOn(row.stripe_connected) ? <Pill tone="warning">Incomplet</Pill> : <Pill tone="danger">Non configuré</Pill>}
+                      </button>
+                    </td>
+                    <td className="num">{row.pending_payouts}</td>
+                    <td className="cell-actions">
+                      <button className="ghost-button compact-button" onClick={() => setConnectFor(row)} type="button">Stripe</button>
+                      <button className="ghost-button compact-button" onClick={() => void toggleLicense(row)} type="button">{isOn(row.license_verified) ? "Retirer la licence" : "Valider la licence"}</button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+      <ConnectDrawer auth={auth} onClose={() => setConnectFor(null)} onError={onError} provider={connectFor} />
+    </div>
   );
 }
 

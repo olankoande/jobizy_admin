@@ -1,8 +1,11 @@
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, ReactNode, useCallback, useEffect, useState } from "react";
 import { CategoryIcon, CATEGORY_ICON_KEYS } from "./CategoryIcon";
 import { DollarInput, ImageField, PercentInput, PricingSettingsPanel, ProvidersPanel, resolveMediaUrl, RevenuePanel, ServiceItemsDialog } from "./FixedPricing";
-import { createAdminService, createCategory, getAdminServices, getCategories, getMyAdminAccess, getOverview, getPaginatedResource, getPlatformSettings, login, patchAdminService, patchCategory, patchPlatformSettings, patchResource, postResource } from "./lib/api";
-import type { AdminOverview, AdminService, AuthState, Category, PaginatedResult, PlatformSettings } from "./types";
+import { createAdminService, createCategory, getAdminServices, getCategories, getMyAdminAccess, getOverview, getPaginatedResource, getPlatformSettings, getResource, login, patchAdminService, patchCategory, patchPlatformSettings, patchResource, postResource } from "./lib/api";
+import { formatMoney, formatShortDate, statusMeta } from "./lib/format";
+import { DailyChart, PaymentsPanel } from "./Payments";
+import type { AdminOverview, AdminService, AuthState, Category, PaginatedResult, PaymentSummary, PlatformSettings } from "./types";
+import { EmptyState, Icon, PageHeader, Pagination, Pill, StatCard, StatusPill, Toast } from "./ui";
 
 const STORAGE_KEY = "jobizy_admin_auth";
 const DEFAULT_API_BASE_URL = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim() || "http://localhost:3001/api/v1";
@@ -15,15 +18,17 @@ type AuthForm = {
 };
 
 type ResourceKey = "requests" | "quotes" | "missions" | "subscriptions" | "disputes" | "plans" | "users";
-type SectionKey = "overview" | "platform" | "pricing" | "revenue" | "providers" | "categories" | "services" | ResourceKey;
+type SectionKey = "overview" | "payments" | "platform" | "pricing" | "revenue" | "providers" | "categories" | "services" | ResourceKey;
 type RowData = Record<string, unknown>;
 type ResourceFilters = { q: string; status: string; page: number; limit: number };
 type EditState = { resource: ResourceKey; row: RowData } | null;
+type Column = { label: string; render: (row: RowData) => ReactNode; numeric?: boolean };
 
 const RESOURCE_META: Record<
   ResourceKey,
   {
     title: string;
+    description: string;
     path: string;
     statusLabel: string;
     statusOptions: string[];
@@ -31,31 +36,45 @@ const RESOURCE_META: Record<
     emptyText: string;
   }
 > = {
-  requests: { title: "Demandes", path: "/admin/requests", statusLabel: "Statut demande", statusOptions: ["draft", "published", "in_discussion", "awarded", "expired", "cancelled", "closed"], supportsSearch: true, emptyText: "Aucune demande trouvee." },
-  quotes: { title: "Offres", path: "/admin/quotes", statusLabel: "Statut offre", statusOptions: ["sent", "accepted", "rejected", "withdrawn"], supportsSearch: true, emptyText: "Aucune offre trouvee." },
-  missions: { title: "Missions", path: "/admin/missions", statusLabel: "Statut mission", statusOptions: ["confirmed", "in_progress", "completed", "cancelled", "in_dispute"], supportsSearch: true, emptyText: "Aucune mission trouvee." },
-  subscriptions: { title: "Abonnements", path: "/admin/subscriptions", statusLabel: "Statut abonnement", statusOptions: ["draft", "active", "expired", "cancelled"], supportsSearch: true, emptyText: "Aucun abonnement trouve." },
-  disputes: { title: "Litiges", path: "/admin/disputes", statusLabel: "Statut litige", statusOptions: ["open", "resolved"], supportsSearch: true, emptyText: "Aucun litige trouve." },
-  plans: { title: "Plans", path: "/admin/plans", statusLabel: "Statut plan", statusOptions: ["active", "inactive"], supportsSearch: false, emptyText: "Aucun plan trouve." },
-  users: { title: "Utilisateurs", path: "/admin/users", statusLabel: "Statut compte", statusOptions: ["active", "suspended"], supportsSearch: true, emptyText: "Aucun utilisateur trouve." },
+  requests: { title: "Demandes", description: "Demandes publiées par les clients, sur devis ou à prix fixe.", path: "/admin/requests", statusLabel: "Statut demande", statusOptions: ["draft", "published", "in_discussion", "awarded", "expired", "cancelled", "closed"], supportsSearch: true, emptyText: "Aucune demande trouvée." },
+  quotes: { title: "Offres", description: "Offres envoyées par les prestataires en réponse aux demandes.", path: "/admin/quotes", statusLabel: "Statut offre", statusOptions: ["sent", "accepted", "rejected", "withdrawn"], supportsSearch: true, emptyText: "Aucune offre trouvée." },
+  missions: { title: "Missions", description: "Missions confirmées entre clients et prestataires, et leur versement.", path: "/admin/missions", statusLabel: "Statut mission", statusOptions: ["confirmee", "planifiee", "en_cours", "terminee", "annulee", "en_litige"], supportsSearch: true, emptyText: "Aucune mission trouvée." },
+  subscriptions: { title: "Abonnements", description: "Abonnements des prestataires aux plans Jobizy.", path: "/admin/subscriptions", statusLabel: "Statut abonnement", statusOptions: ["draft", "active", "expired", "cancelled"], supportsSearch: true, emptyText: "Aucun abonnement trouvé." },
+  disputes: { title: "Litiges", description: "Litiges ouverts sur des missions, à arbitrer par l'équipe.", path: "/admin/disputes", statusLabel: "Statut litige", statusOptions: ["open", "resolved"], supportsSearch: true, emptyText: "Aucun litige trouvé." },
+  plans: { title: "Plans", description: "Offres d'abonnement proposées aux prestataires.", path: "/admin/plans", statusLabel: "Statut plan", statusOptions: ["active", "inactive"], supportsSearch: false, emptyText: "Aucun plan trouvé." },
+  users: { title: "Utilisateurs", description: "Comptes clients et prestataires de la plateforme.", path: "/admin/users", statusLabel: "Statut compte", statusOptions: ["active", "suspended"], supportsSearch: true, emptyText: "Aucun utilisateur trouvé." },
 };
 
-const SECTION_LABELS: Record<SectionKey, string> = {
-  overview: "Vue d'ensemble",
-  platform: "Plateforme",
-  pricing: "Tarification",
-  revenue: "Revenus et commandes",
-  providers: "Prestataires",
-  categories: "Categories",
-  services: "Services",
-  users: "Utilisateurs",
-  requests: "Demandes",
-  quotes: "Offres",
-  missions: "Missions",
-  subscriptions: "Abonnements",
-  disputes: "Litiges",
-  plans: "Plans",
-};
+type NavItem = { key: SectionKey; label: string; icon: string };
+const NAV_GROUPS: Array<{ title: string; items: NavItem[] }> = [
+  { title: "Pilotage", items: [
+    { key: "overview", label: "Tableau de bord", icon: "dashboard" },
+    { key: "payments", label: "Paiements", icon: "card" },
+    { key: "revenue", label: "Revenus et commandes", icon: "chart" },
+  ] },
+  { title: "Activité", items: [
+    { key: "requests", label: "Demandes", icon: "list" },
+    { key: "quotes", label: "Offres", icon: "quote" },
+    { key: "missions", label: "Missions", icon: "briefcase" },
+    { key: "disputes", label: "Litiges", icon: "alert" },
+  ] },
+  { title: "Comptes", items: [
+    { key: "users", label: "Utilisateurs", icon: "users" },
+    { key: "providers", label: "Prestataires", icon: "tool" },
+    { key: "subscriptions", label: "Abonnements", icon: "repeat" },
+    { key: "plans", label: "Plans", icon: "layers" },
+  ] },
+  { title: "Catalogue", items: [
+    { key: "categories", label: "Catégories", icon: "grid" },
+    { key: "services", label: "Services", icon: "tag" },
+  ] },
+  { title: "Configuration", items: [
+    { key: "pricing", label: "Tarification", icon: "percent" },
+    { key: "platform", label: "Plateforme", icon: "settings" },
+  ] },
+];
+const SECTION_LABELS = Object.fromEntries(NAV_GROUPS.flatMap((group) => group.items.map((item) => [item.key, item.label]))) as Record<SectionKey, string>;
+const SECTION_GROUP = Object.fromEntries(NAV_GROUPS.flatMap((group) => group.items.map((item) => [item.key, group.title]))) as Record<SectionKey, string>;
 
 function readStoredAuth(): AuthState | null {
   const raw = window.localStorage.getItem(STORAGE_KEY);
@@ -79,15 +98,85 @@ function boolValue(value: unknown) {
   return value === true || value === 1 || value === "1";
 }
 
-function MetricCard({ label, value, detail }: { label: string; value: string | number; detail?: string }) {
+function text(value: unknown) {
+  return value === null || value === undefined || value === "" ? "—" : String(value);
+}
+
+function primary(main: unknown, secondary?: unknown) {
   return (
-    <article className="metric-card">
-      <span>{label}</span>
-      <strong>{value}</strong>
-      {detail ? <small>{detail}</small> : null}
-    </article>
+    <>
+      <div className="cell-primary cell-truncate">{text(main)}</div>
+      {secondary ? <div className="cell-secondary cell-truncate">{String(secondary)}</div> : null}
+    </>
   );
 }
+
+function money(value: unknown) {
+  return value === null || value === undefined ? "—" : formatMoney(Number(value));
+}
+
+function providerName(row: RowData) {
+  return row.display_name ?? row.business_name ?? row.provider_name;
+}
+
+const RESOURCE_COLUMNS: Record<ResourceKey, Column[]> = {
+  requests: [
+    { label: "Demande", render: (row) => primary(row.title, [row.service_name, row.zone_name].filter(Boolean).join(" · ")) },
+    { label: "Client", render: (row) => <span className="cell-secondary">{text(row.client_email)}</span> },
+    { label: "Mode", render: (row) => <span className="type-chip">{row.pricing_mode === "fixed" ? "Prix fixe" : "Sur devis"}</span> },
+    { label: "Statut", render: (row) => <StatusPill status={row.status as string} /> },
+    { label: "Créée", render: (row) => <span className="cell-secondary">{formatShortDate(row.created_at as string)}</span> },
+  ],
+  quotes: [
+    { label: "Demande", render: (row) => primary(row.request_title) },
+    { label: "Prestataire", render: (row) => text(providerName(row)) },
+    { label: "Prix indicatif", numeric: true, render: (row) => money(row.indicative_price_cents) },
+    { label: "Délai", numeric: true, render: (row) => (row.delay_days != null ? `${row.delay_days} j` : "—") },
+    { label: "Statut", render: (row) => <StatusPill status={row.status as string} /> },
+    { label: "Envoyée", render: (row) => <span className="cell-secondary">{formatShortDate(row.created_at as string)}</span> },
+  ],
+  missions: [
+    { label: "Mission", render: (row) => primary(row.request_title) },
+    { label: "Prestataire", render: (row) => text(providerName(row)) },
+    { label: "Statut", render: (row) => <StatusPill status={row.status as string} /> },
+    { label: "Versement", render: (row) => (row.payout_status && row.payout_status !== "not_applicable" ? <StatusPill status={row.payout_status as string} /> : <span className="cell-secondary">—</span>) },
+    { label: "Part pro", numeric: true, render: (row) => money(row.provider_payout_cents ?? row.agreed_price_cents) },
+    { label: "Créée", render: (row) => <span className="cell-secondary">{formatShortDate(row.created_at as string)}</span> },
+  ],
+  subscriptions: [
+    { label: "Prestataire", render: (row) => primary(providerName(row), row.email) },
+    { label: "Plan", render: (row) => text(row.plan_name) },
+    { label: "Statut", render: (row) => <StatusPill status={row.status as string} /> },
+    { label: "Fin de période", render: (row) => <span className="cell-secondary">{formatShortDate(row.ends_at as string)}</span> },
+    { label: "Créé", render: (row) => <span className="cell-secondary">{formatShortDate(row.created_at as string)}</span> },
+  ],
+  disputes: [
+    { label: "Litige", render: (row) => primary(row.category, row.description) },
+    { label: "Statut", render: (row) => <StatusPill status={row.status as string} /> },
+    { label: "Résolution", render: (row) => text(row.resolution_type) },
+    { label: "Ouvert", render: (row) => <span className="cell-secondary">{formatShortDate(row.created_at as string)}</span> },
+  ],
+  plans: [
+    { label: "Plan", render: (row) => primary(row.name, row.code) },
+    { label: "Prix", numeric: true, render: (row) => money(row.price_cents) },
+    { label: "Réponses max", numeric: true, render: (row) => (row.max_responses == null ? "Illimité" : text(row.max_responses)) },
+    { label: "Priorité", numeric: true, render: (row) => text(row.priority_level) },
+    { label: "Abonnés actifs", numeric: true, render: (row) => text(row.active_subscriptions_count ?? 0) },
+    { label: "Statut", render: (row) => <StatusPill status={row.status as string} /> },
+  ],
+  users: [
+    { label: "Utilisateur", render: (row) => primary([row.first_name, row.last_name].filter(Boolean).join(" ") || row.email, [row.first_name, row.last_name].some(Boolean) ? row.email : undefined) },
+    { label: "Espaces", render: (row) => (
+      <div className="pill-row">
+        {boolValue(row.is_client_enabled) ? <Pill tone="info">Client</Pill> : null}
+        {boolValue(row.is_provider_enabled) || Number(row.has_provider_profile ?? 0) > 0 ? <Pill tone="brand">Prestataire</Pill> : null}
+      </div>
+    ) },
+    { label: "Demandes", numeric: true, render: (row) => text(row.requests_count ?? 0) },
+    { label: "Statut", render: (row) => <StatusPill status={row.status as string} /> },
+    { label: "Inscrit", render: (row) => <span className="cell-secondary">{formatShortDate(row.created_at as string)}</span> },
+  ],
+};
 
 function ResourceTable({
   resource,
@@ -100,67 +189,37 @@ function ResourceTable({
   onEdit: (row: RowData) => void;
   onPageChange: (page: number) => void;
 }) {
-  const rows = result.rows;
   const meta = RESOURCE_META[resource];
+  const columns = RESOURCE_COLUMNS[resource];
 
-  if (rows.length === 0) {
-    return (
-      <section className="panel">
-        <div className="panel-header">
-          <div>
-            <h2>{meta.title}</h2>
-            <p>{meta.emptyText}</p>
-          </div>
-        </div>
-      </section>
-    );
+  if (result.rows.length === 0) {
+    return <EmptyState title={meta.emptyText}>Modifiez la recherche ou le filtre de statut.</EmptyState>;
   }
 
-  const columns = Object.keys(rows[0]).slice(0, 8);
-  const totalPages = Math.max(1, Math.ceil(result.total / result.limit));
-
   return (
-    <section className="panel">
-      <div className="panel-header">
-        <div>
-          <h2>{meta.title}</h2>
-          <p>{result.total} element(s)</p>
-        </div>
-      </div>
+    <>
       <div className="table-wrap">
         <table className="resource-table">
           <thead>
             <tr>
-              {columns.map((column) => <th key={column}>{column}</th>)}
-              <th>Action</th>
+              {columns.map((column) => <th className={column.numeric ? "num" : undefined} key={column.label}>{column.label}</th>)}
+              <th />
             </tr>
           </thead>
           <tbody>
-            {rows.map((row, index) => (
+            {result.rows.map((row, index) => (
               <tr key={String(row.id ?? index)}>
-                {columns.map((column) => <td key={column}>{String(row[column] ?? "-")}</td>)}
-                <td>
-                  <button className="secondary-button compact-button" onClick={() => onEdit(row)} type="button">
-                    Modifier
-                  </button>
+                {columns.map((column) => <td className={column.numeric ? "num" : undefined} key={column.label}>{column.render(row)}</td>)}
+                <td className="cell-actions">
+                  <button className="ghost-button compact-button" onClick={() => onEdit(row)} type="button">Modifier</button>
                 </td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
-      <div className="table-footer">
-        <span>Page {result.page} / {totalPages}</span>
-        <div className="button-group">
-          <button className="ghost-button compact-button" disabled={result.page <= 1} onClick={() => onPageChange(result.page - 1)} type="button">
-            Precedent
-          </button>
-          <button className="ghost-button compact-button" disabled={result.page >= totalPages} onClick={() => onPageChange(result.page + 1)} type="button">
-            Suivant
-          </button>
-        </div>
-      </div>
-    </section>
+      <Pagination limit={result.limit} onChange={onPageChange} page={result.page} total={result.total} />
+    </>
   );
 }
 
@@ -270,7 +329,7 @@ function EditDialog({
                 {field.type === "select" ? (
                   <select value={String(formState[field.key] ?? "")} onChange={(event) => setFormState((current) => ({ ...current, [field.key]: event.target.value }))}>
                     <option value="">Selectionner</option>
-                    {field.options.map((option) => <option key={option} value={option}>{option}</option>)}
+                    {field.options.map((option) => <option key={option} value={option}>{statusMeta(option).label}</option>)}
                   </select>
                 ) : field.type === "boolean" ? (
                   <input checked={boolValue(formState[field.key])} onChange={(event) => setFormState((current) => ({ ...current, [field.key]: event.target.checked }))} type="checkbox" />
@@ -579,7 +638,6 @@ function ServiceDialog({
     </div>
   );
 }
-
 export default function App() {
   const [auth, setAuth] = useState<AuthState | null>(() => readStoredAuth());
   const [authForm, setAuthForm] = useState<AuthForm>({ apiBaseUrl: DEFAULT_API_BASE_URL, email: "admin@jobizy.local", password: "", forceAdminHeader: true });
@@ -668,7 +726,7 @@ export default function App() {
       const nextAuth: AuthState = { apiBaseUrl: authForm.apiBaseUrl, token: response.data.access_token, forceAdminHeader: authForm.forceAdminHeader };
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(nextAuth));
       setAuth(nextAuth);
-      setNotice("Connexion admin reussie.");
+      setNotice("Bienvenue dans la console Jobizy.");
     } catch (loginError) {
       setError(loginError instanceof Error ? loginError.message : "Connexion impossible");
     } finally {
@@ -687,7 +745,7 @@ export default function App() {
         supported_locales: Array.isArray(platformSettings.supported_locales) ? platformSettings.supported_locales : String(platformSettings.supported_locales).split(",").map((item) => item.trim()).filter(Boolean),
       });
       setPlatformSettings(response.data);
-      setNotice("Parametres plateforme enregistres.");
+      setNotice("Paramètres de la plateforme enregistrés.");
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : "Enregistrement impossible");
     } finally {
@@ -704,7 +762,7 @@ export default function App() {
         request_publication_payment_enabled: enabled,
       });
       setPlatformSettings(response.data);
-      setNotice(enabled ? "Publications passees en mode payant." : "Publications passees en mode gratuit.");
+      setNotice(enabled ? "Publications passées en mode payant." : "Publications passées en mode gratuit.");
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : "Impossible de changer le mode.");
     } finally {
@@ -718,7 +776,7 @@ export default function App() {
     setError("");
     try {
       await patchResource(auth, `${RESOURCE_META[resource].path}/${String(editState.row.id ?? "")}`, payload);
-      setNotice(`${RESOURCE_META[resource].title} mise a jour.`);
+      setNotice(`${RESOURCE_META[resource].title} : modification enregistrée.`);
       await Promise.all([refreshBase(auth), loadResource(resource, auth)]);
     } catch (patchError) {
       setError(patchError instanceof Error ? patchError.message : "Mise a jour impossible");
@@ -733,7 +791,7 @@ export default function App() {
     setError("");
     try {
       await postResource(auth, "/admin/plans", payload);
-      setNotice("Plan cree.");
+      setNotice("Plan créé.");
       await Promise.all([refreshBase(auth), loadResource("plans", auth)]);
     } catch (createError) {
       setError(createError instanceof Error ? createError.message : "Creation impossible");
@@ -748,7 +806,7 @@ export default function App() {
     setError("");
     try {
       await createCategory(auth, payload);
-      setNotice("Categorie creee.");
+      setNotice("Catégorie créée.");
       const result = await getCategories(auth);
       setCategoriesState(result.data ?? []);
     } catch (createError) {
@@ -764,7 +822,7 @@ export default function App() {
     setError("");
     try {
       await patchCategory(auth, categoryId, payload);
-      setNotice("Categorie mise a jour.");
+      setNotice("Catégorie mise à jour.");
       const result = await getCategories(auth);
       setCategoriesState(result.data ?? []);
     } catch (saveError) {
@@ -780,7 +838,7 @@ export default function App() {
     setError("");
     try {
       await createAdminService(auth, payload);
-      setNotice("Service cree.");
+      setNotice("Service créé.");
       await loadAdminServices(auth, servicesPage, servicesFilter);
     } catch (createError) {
       setError(createError instanceof Error ? createError.message : "Creation impossible");
@@ -795,7 +853,7 @@ export default function App() {
     setError("");
     try {
       await patchAdminService(auth, serviceId, payload);
-      setNotice("Service mis a jour.");
+      setNotice("Service mis à jour.");
       await loadAdminServices(auth, servicesPage, servicesFilter);
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : "Mise a jour impossible");
@@ -804,35 +862,72 @@ export default function App() {
     }
   }
 
-  const summaryCards = useMemo(() => {
-    if (!overview) return [];
-    return [
-      { label: "Utilisateurs", value: overview.users, detail: "Comptes actifs" },
-      { label: "Prestataires actifs", value: overview.providers, detail: "Profils disponibles" },
-      { label: "Demandes ouvertes", value: overview.open_requests, detail: "A suivre rapidement" },
-      { label: "Offres en attente", value: overview.quotes_waiting, detail: "Reponses en cours" },
-      { label: "Missions actives", value: overview.active_missions, detail: "Execution terrain" },
-      { label: "Litiges ouverts", value: overview.open_disputes, detail: "Moderation necessaire" },
-      { label: "Abonnements actifs", value: overview.active_subscriptions, detail: "Base revenu" },
-      { label: "Notifications non lues", value: overview.unread_notifications, detail: "Points d'attention" },
-    ];
-  }, [overview]);
+
+  const [paymentSummary, setPaymentSummary] = useState<PaymentSummary | null>(null);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [showAdvancedLogin, setShowAdvancedLogin] = useState(false);
+  const clearNotice = useCallback(() => setNotice(""), []);
+  const clearError = useCallback(() => setError(""), []);
+
+  useEffect(() => {
+    if (!auth) return;
+    const from = new Date(Date.now() - 29 * 86400000);
+    const fromText = `${from.getFullYear()}-${String(from.getMonth() + 1).padStart(2, "0")}-${String(from.getDate()).padStart(2, "0")}`;
+    getResource<PaymentSummary>(auth, "/admin/payments/summary", { from: fromText }).then(setPaymentSummary).catch(() => setPaymentSummary(null));
+  }, [auth, activeSection === "overview"]);
+
+  function logout() {
+    window.localStorage.removeItem(STORAGE_KEY);
+    setAuth(null);
+    setNotice("");
+  }
+
+  function navigate(section: SectionKey) {
+    setActiveSection(section);
+    setSidebarOpen(false);
+    window.scrollTo({ top: 0 });
+  }
+
+  const currency = platformSettings?.currency || "CAD";
+  const badges: Partial<Record<SectionKey, number>> = {
+    disputes: overview?.open_disputes ?? 0,
+    payments: (paymentSummary?.payouts.pending_count ?? 0) + (paymentSummary?.payouts.blocked_count ?? 0),
+  };
 
   if (!auth) {
     return (
-      <main className="admin-shell admin-shell-single">
-        <section className="panel auth-panel auth-panel-admin">
-          <p className="eyebrow">Jobizy Admin</p>
-          <h1>Console de pilotage V1</h1>
-          <p className="section-copy">Supervision de la plateforme, moderation des echanges, gestion des abonnements prestataires et suivi des litiges.</p>
-          <form className="stack-form" onSubmit={(event) => void handleLogin(event)}>
-            <label className="field"><span>API</span><input value={authForm.apiBaseUrl} onChange={(event) => setAuthForm((current) => ({ ...current, apiBaseUrl: event.target.value }))} /></label>
-            <label className="field"><span>Email</span><input value={authForm.email} onChange={(event) => setAuthForm((current) => ({ ...current, email: event.target.value }))} /></label>
-            <label className="field"><span>Mot de passe</span><input type="password" value={authForm.password} onChange={(event) => setAuthForm((current) => ({ ...current, password: event.target.value }))} /></label>
-            <label className="checkbox-row"><input checked={authForm.forceAdminHeader} onChange={(event) => setAuthForm((current) => ({ ...current, forceAdminHeader: event.target.checked }))} type="checkbox" /><span>Forcer le contexte admin</span></label>
-            <button className="primary-button" disabled={loading} type="submit">{loading ? "Connexion..." : "Se connecter"}</button>
+      <main className="login-page">
+        <section className="login-aside">
+          <div className="brand-lockup brand-lockup-light"><span className="brand-mark">J</span><span>Jobizy <em>Admin</em></span></div>
+          <div className="login-pitch">
+            <h1>Pilotez Jobizy en un coup d'œil.</h1>
+            <p>Paiements, versements aux prestataires, demandes, missions et litiges réunis dans une seule console.</p>
+            <ul>
+              <li><Icon name="card" size={18} />Suivi des paiements Stripe et des remboursements</li>
+              <li><Icon name="bank" size={18} />Versements Stripe Connect aux prestataires</li>
+              <li><Icon name="alert" size={18} />Modération des litiges et des comptes</li>
+            </ul>
+          </div>
+          <small>© {new Date().getFullYear()} Jobizy</small>
+        </section>
+        <section className="login-main">
+          <form className="login-card" onSubmit={(event) => void handleLogin(event)}>
+            <div>
+              <h2>Connexion</h2>
+              <p className="muted-line">Accès réservé à l'équipe Jobizy.</p>
+            </div>
+            <label className="field"><span>Courriel</span><input autoComplete="username" required type="email" value={authForm.email} onChange={(event) => setAuthForm((current) => ({ ...current, email: event.target.value }))} /></label>
+            <label className="field"><span>Mot de passe</span><input autoComplete="current-password" required type="password" value={authForm.password} onChange={(event) => setAuthForm((current) => ({ ...current, password: event.target.value }))} /></label>
+            <button className="link-button" onClick={() => setShowAdvancedLogin((value) => !value)} type="button">{showAdvancedLogin ? "Masquer les options avancées" : "Options avancées"}</button>
+            {showAdvancedLogin ? (
+              <div className="advanced-box">
+                <label className="field"><span>Adresse de l'API</span><input value={authForm.apiBaseUrl} onChange={(event) => setAuthForm((current) => ({ ...current, apiBaseUrl: event.target.value }))} /></label>
+                <label className="checkbox-row"><input checked={authForm.forceAdminHeader} onChange={(event) => setAuthForm((current) => ({ ...current, forceAdminHeader: event.target.checked }))} type="checkbox" /><span>Forcer le contexte admin</span></label>
+              </div>
+            ) : null}
+            {error ? <p className="inline-alert"><Icon name="alert" size={16} />{error}</p> : null}
+            <button className="primary-button primary-button-block" disabled={loading} type="submit">{loading ? "Connexion..." : "Se connecter"}</button>
           </form>
-          {error ? <p className="notice notice-error">{error}</p> : null}
         </section>
       </main>
     );
@@ -842,370 +937,331 @@ export default function App() {
   const notify = { onNotice: (message: string) => { setError(""); setNotice(message); }, onError: (message: string) => setError(message) };
   const activeFilters = activeResource ? filters[activeResource] : null;
 
+  const attention = [
+    { key: "disputes" as SectionKey, icon: "alert", tone: "danger" as const, count: overview?.open_disputes ?? 0, label: "litige(s) ouvert(s) à arbitrer" },
+    { key: "payments" as SectionKey, icon: "clock", tone: "warning" as const, count: paymentSummary?.payouts.pending_count ?? 0, label: `versement(s) en attente · ${formatMoney(paymentSummary?.payouts.pending_cents, currency)}` },
+    { key: "payments" as SectionKey, icon: "pause", tone: "danger" as const, count: paymentSummary?.payouts.blocked_count ?? 0, label: "versement(s) bloqué(s)" },
+    { key: "payments" as SectionKey, icon: "alert", tone: "danger" as const, count: paymentSummary?.payouts.error_count ?? 0, label: "versement(s) en erreur Stripe" },
+    { key: "payments" as SectionKey, icon: "card", tone: "warning" as const, count: paymentSummary?.failed_count ?? 0, label: "paiement(s) échoué(s) sur 30 jours" },
+    { key: "quotes" as SectionKey, icon: "quote", tone: "info" as const, count: overview?.quotes_waiting ?? 0, label: "offre(s) en attente de réponse client" },
+  ].filter((item) => item.count > 0);
+
   return (
-    <main className="admin-shell admin-shell-single">
-      <section className="panel hero-panel-admin">
-        <div className="panel-header">
-          <div>
-            <p className="eyebrow">Jobizy V1</p>
-            <h1>Console admin simplifiee</h1>
-            <p>Vue centrale sur l'activite, les points de friction et les modules qui demandent une action.</p>
-          </div>
-          <div className="button-group">
-            <button className="secondary-button" onClick={() => auth && void refreshAll(auth)} type="button">Rafraichir</button>
-            <button className="ghost-button" onClick={() => { window.localStorage.removeItem(STORAGE_KEY); setAuth(null); setNotice(""); }} type="button">Se deconnecter</button>
-          </div>
-        </div>
-        <p className="muted-line">Permissions: {access.join(", ") || "aucune"}</p>
-        {notice ? <p className="notice notice-success">{notice}</p> : null}
-        {error ? <p className="notice notice-error">{error}</p> : null}
-      </section>
-
-      <section className="metric-grid">
-        {summaryCards.map((item) => <MetricCard key={item.label} detail={item.detail} label={item.label} value={item.value} />)}
-      </section>
-
-      <section className="panel">
-        <div className="panel-header">
-          <div>
-            <h2>Modules admin</h2>
-            <p>Acces direct aux fonctions de supervision et de configuration.</p>
-          </div>
-        </div>
-        <div className="module-grid">
-          {(Object.keys(SECTION_LABELS) as SectionKey[]).map((section) => (
-            <button
-              className={activeSection === section ? "module-card module-card-button module-card-active" : "module-card module-card-button"}
-              key={section}
-              onClick={() => setActiveSection(section)}
-              type="button"
-            >
-              <span>{section === "overview" || section === "revenue" ? "Pilotage" : section === "platform" || section === "pricing" ? "Configuration" : "Supervision"}</span>
-              <strong>{SECTION_LABELS[section]}</strong>
-            </button>
+    <div className={sidebarOpen ? "app-shell sidebar-is-open" : "app-shell"}>
+      <aside className="sidebar">
+        <div className="brand-lockup"><span className="brand-mark">J</span><span>Jobizy <em>Admin</em></span></div>
+        <nav aria-label="Navigation principale" className="sidebar-nav">
+          {NAV_GROUPS.map((group) => (
+            <div className="nav-group" key={group.title}>
+              <p className="nav-group-title">{group.title}</p>
+              {group.items.map((item) => (
+                <button aria-current={activeSection === item.key ? "page" : undefined} className={activeSection === item.key ? "nav-item nav-item-active" : "nav-item"} key={item.key} onClick={() => navigate(item.key)} type="button">
+                  <Icon name={item.icon} />
+                  <span>{item.label}</span>
+                  {badges[item.key] ? <span className="nav-badge">{badges[item.key]}</span> : null}
+                </button>
+              ))}
+            </div>
           ))}
+        </nav>
+        <div className="sidebar-footer">
+          <span className="avatar">{(authForm.email || "A").charAt(0).toUpperCase()}</span>
+          <span className="sidebar-user">
+            <strong>Administrateur</strong>
+            <small title={access.join(", ")}>{access.length} permission(s)</small>
+          </span>
+          <button aria-label="Se déconnecter" className="icon-button icon-button-dark" onClick={logout} title="Se déconnecter" type="button"><Icon name="logout" /></button>
         </div>
-      </section>
+      </aside>
+      <div className="sidebar-scrim" onClick={() => setSidebarOpen(false)} role="presentation" />
 
-      {activeSection === "overview" ? (
-        <section className="panel">
-          <div className="panel-header">
-            <div>
-              <h2>Vue d'ensemble</h2>
-              <p>Lecture rapide des modules a surveiller et de leur volumetrie actuelle.</p>
-            </div>
+      <div className="main-area">
+        <header className="topbar">
+          <button aria-label="Ouvrir le menu" className="icon-button menu-toggle" onClick={() => setSidebarOpen(true)} type="button"><Icon name="menu" /></button>
+          <nav aria-label="Fil d'Ariane" className="breadcrumb">
+            <span>{SECTION_GROUP[activeSection]}</span>
+            <Icon name="chevronRight" size={14} />
+            <strong>{SECTION_LABELS[activeSection]}</strong>
+          </nav>
+          <div className="topbar-actions">
+            {loading ? <span className="loading-dot" aria-label="Chargement" /> : null}
+            <button className="ghost-button compact-button" onClick={() => auth && void refreshAll(auth)} type="button"><Icon name="refresh" size={16} />Actualiser</button>
           </div>
-          <div className="definition-grid">
-            <article className="definition-item"><span>Utilisateurs</span><strong>{resources.users.total}</strong></article>
-            <article className="definition-item"><span>Services</span><strong>{servicesTotal}</strong></article>
-            <article className="definition-item"><span>Demandes</span><strong>{resources.requests.total}</strong></article>
-            <article className="definition-item"><span>Offres</span><strong>{resources.quotes.total}</strong></article>
-            <article className="definition-item"><span>Missions</span><strong>{resources.missions.total}</strong></article>
-            <article className="definition-item"><span>Abonnements</span><strong>{resources.subscriptions.total}</strong></article>
-            <article className="definition-item"><span>Litiges</span><strong>{resources.disputes.total}</strong></article>
-            <article className="definition-item"><span>Plans</span><strong>{resources.plans.total}</strong></article>
-          </div>
-        </section>
-      ) : null}
+        </header>
 
-      {activeSection === "platform" ? (
-        <section className="stack-form">
-          <section className="panel">
-            <div className="panel-header">
-              <div>
-                <p className="eyebrow">Publications des demandes</p>
-                <h2>Mode de publication</h2>
-                <p>Definissez si les clients peuvent publier leurs demandes gratuitement ou avec paiement.</p>
-              </div>
+        <main className="content">
+          {activeSection === "overview" ? (
+            <div className="page-stack">
+              <PageHeader description="L'essentiel de l'activité Jobizy et ce qui demande votre attention aujourd'hui." eyebrow={new Date().toLocaleDateString("fr-CA", { weekday: "long", day: "numeric", month: "long" })} title="Tableau de bord" />
+              <section className="stat-grid">
+                <StatCard detail="Sur les 30 derniers jours" icon="card" label="Net encaissé" onClick={() => navigate("payments")} tone="brand" value={formatMoney(paymentSummary?.net_cents, currency)} />
+                <StatCard detail={`${paymentSummary?.payouts.pending_count ?? 0} mission(s)`} icon="bank" label="À verser aux pros" onClick={() => navigate("payments")} tone="warning" value={formatMoney(paymentSummary?.payouts.pending_cents, currency)} />
+                <StatCard detail={`${overview?.requests ?? 0} au total`} icon="list" label="Demandes ouvertes" onClick={() => navigate("requests")} tone="info" value={overview?.open_requests ?? "—"} />
+                <StatCard detail={`${overview?.missions ?? 0} au total`} icon="briefcase" label="Missions actives" onClick={() => navigate("missions")} tone="success" value={overview?.active_missions ?? "—"} />
+              </section>
+
+              <section className="overview-grid">
+                {paymentSummary ? <DailyChart currency={currency} data={paymentSummary.daily} /> : <div className="chart-card"><EmptyState icon="chart" title="Encaissements indisponibles" /></div>}
+                <div className="chart-card">
+                  <div className="chart-head"><span className="stat-label">À traiter</span></div>
+                  {attention.length === 0 ? (
+                    <EmptyState icon="check" title="Rien d'urgent">Aucun litige, versement bloqué ou paiement échoué.</EmptyState>
+                  ) : (
+                    <ul className="attention-list">
+                      {attention.map((item) => (
+                        <li key={item.label}>
+                          <button onClick={() => navigate(item.key)} type="button">
+                            <span className={`stat-icon stat-icon-${item.tone} stat-icon-sm`}><Icon name={item.icon} size={16} /></span>
+                            <span><strong>{item.count}</strong> {item.label}</span>
+                            <Icon name="chevronRight" size={16} />
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              </section>
+
+              <section className="stat-grid stat-grid-compact">
+                <StatCard icon="users" label="Utilisateurs" onClick={() => navigate("users")} tone="neutral" value={overview?.users ?? "—"} />
+                <StatCard icon="tool" label="Prestataires actifs" onClick={() => navigate("providers")} tone="neutral" value={overview?.providers ?? "—"} />
+                <StatCard icon="quote" label="Offres en attente" onClick={() => navigate("quotes")} tone="neutral" value={overview?.quotes_waiting ?? "—"} />
+                <StatCard icon="repeat" label="Abonnements actifs" onClick={() => navigate("subscriptions")} tone="neutral" value={overview?.active_subscriptions ?? "—"} />
+                <StatCard icon="alert" label="Litiges ouverts" onClick={() => navigate("disputes")} tone="neutral" value={overview?.open_disputes ?? "—"} />
+                <StatCard icon="tag" label="Services au catalogue" onClick={() => navigate("services")} tone="neutral" value={servicesTotal} />
+              </section>
             </div>
-            {platformSettings ? (
-              <div style={{ border: "2px solid", borderColor: boolValue(platformSettings.request_publication_payment_enabled) ? "#f59e0b" : "#10b981", borderRadius: "0.5rem", padding: "1.25rem" }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "1rem", flexWrap: "wrap" }}>
+          ) : null}
+
+          {activeSection === "payments" ? <PaymentsPanel auth={auth} currency={currency} {...notify} /> : null}
+
+          {activeSection === "platform" ? (
+            <div className="page-stack">
+              <PageHeader description="Réglages généraux de la plateforme et mode de publication des demandes." eyebrow="Configuration" title="Plateforme" />
+              <section className="panel">
+                <div className="panel-header">
                   <div>
-                    <strong style={{ fontSize: "1.1rem" }}>
-                      {boolValue(platformSettings.request_publication_payment_enabled) ? "Payant" : "Gratuit"}
-                    </strong>
-                    <p style={{ color: "#6b7280", fontSize: "0.875rem", marginTop: "0.25rem" }}>
-                      {boolValue(platformSettings.request_publication_payment_enabled)
-                        ? `Les clients paient ${((platformSettings.default_request_publication_price_cents ?? 0) / 100).toFixed(2)} ${platformSettings.currency} pour publier une demande.`
-                        : "Les clients publient leurs demandes sans frais."}
-                    </p>
-                  </div>
-                  <div className="button-group">
-                    <button
-                      className={!boolValue(platformSettings.request_publication_payment_enabled) ? "primary-button" : "ghost-button"}
-                      disabled={loading}
-                      onClick={() => void handleTogglePublicationMode(false)}
-                      type="button"
-                    >
-                      Gratuit
-                    </button>
-                    <button
-                      className={boolValue(platformSettings.request_publication_payment_enabled) ? "primary-button" : "ghost-button"}
-                      disabled={loading}
-                      onClick={() => void handleTogglePublicationMode(true)}
-                      type="button"
-                    >
-                      Payant
-                    </button>
+                    <h2>Publication des demandes</h2>
+                    <p>Les clients publient-ils gratuitement ou paient-ils pour publier une demande ?</p>
                   </div>
                 </div>
-                {boolValue(platformSettings.request_publication_payment_enabled) ? (
-                  <div style={{ marginTop: "1rem", paddingTop: "1rem", borderTop: "1px solid #e5e7eb" }}>
-                    <form
-                      className="button-group"
-                      onSubmit={async (event) => {
-                        event.preventDefault();
-                        if (!auth) return;
-                        setLoading(true);
-                        setError("");
-                        try {
-                          const response = await patchPlatformSettings(auth, {
-                            default_request_publication_price_cents: platformSettings.default_request_publication_price_cents ?? 0,
-                          });
-                          setPlatformSettings(response.data);
-                          setNotice("Prix de publication mis a jour.");
-                        } catch (saveError) {
-                          setError(saveError instanceof Error ? saveError.message : "Enregistrement impossible");
-                        } finally {
-                          setLoading(false);
-                        }
-                      }}
-                    >
-                      <label className="field" style={{ flex: 1, maxWidth: "16rem" }}>
-                        <span>Prix de publication (cents)</span>
-                        <input
-                          type="number"
-                          min={0}
-                          value={platformSettings.default_request_publication_price_cents ?? 0}
-                          onChange={(event) => setPlatformSettings((current) => current ? ({ ...current, default_request_publication_price_cents: Number(event.target.value) }) : current)}
-                        />
-                      </label>
-                      <button className="secondary-button" disabled={loading} style={{ alignSelf: "flex-end" }} type="submit">
-                        Sauvegarder le prix
-                      </button>
-                    </form>
+                {platformSettings ? (
+                  <div className="option-cards">
+                    <button className={!boolValue(platformSettings.request_publication_payment_enabled) ? "option-card option-card-active" : "option-card"} disabled={loading} onClick={() => void handleTogglePublicationMode(false)} type="button">
+                      <strong>Gratuit</strong>
+                      <span>Les clients publient leurs demandes sans frais.</span>
+                    </button>
+                    <button className={boolValue(platformSettings.request_publication_payment_enabled) ? "option-card option-card-active" : "option-card"} disabled={loading} onClick={() => void handleTogglePublicationMode(true)} type="button">
+                      <strong>Payant</strong>
+                      <span>Les clients paient {formatMoney(platformSettings.default_request_publication_price_cents ?? 0, currency)} pour publier.</span>
+                    </button>
                   </div>
                 ) : null}
-              </div>
-            ) : null}
-          </section>
+                {platformSettings && boolValue(platformSettings.request_publication_payment_enabled) ? (
+                  <form
+                    className="inline-form"
+                    onSubmit={async (event) => {
+                      event.preventDefault();
+                      setLoading(true);
+                      setError("");
+                      try {
+                        const response = await patchPlatformSettings(auth, { default_request_publication_price_cents: platformSettings.default_request_publication_price_cents ?? 0 });
+                        setPlatformSettings(response.data);
+                        setNotice("Prix de publication mis à jour.");
+                      } catch (saveError) {
+                        setError(saveError instanceof Error ? saveError.message : "Enregistrement impossible");
+                      } finally {
+                        setLoading(false);
+                      }
+                    }}
+                  >
+                    <label className="field"><span>Prix de publication ($)</span><DollarInput value={platformSettings.default_request_publication_price_cents ?? 0} onChange={(value) => setPlatformSettings((current) => (current ? { ...current, default_request_publication_price_cents: value ?? 0 } : current))} /></label>
+                    <button className="secondary-button" disabled={loading} type="submit">Enregistrer le prix</button>
+                  </form>
+                ) : null}
+              </section>
 
-          <section className="panel">
-            <div className="panel-header">
-              <div>
-                <h2>Parametres generaux</h2>
-                <p>Devise, langues, logo, push PWA et expiration automatique des demandes.</p>
-              </div>
-            </div>
-            {platformSettings ? (
-              <form className="stack-form" onSubmit={(event) => void handlePlatformSubmit(event)}>
-                <div className="edit-form-grid">
-                  <label className="field"><span>Devise</span><input value={platformSettings.currency} onChange={(event) => setPlatformSettings((current) => current ? ({ ...current, currency: event.target.value }) : current)} /></label>
-                  <label className="field"><span>Locale par defaut</span><input value={platformSettings.default_locale} onChange={(event) => setPlatformSettings((current) => current ? ({ ...current, default_locale: event.target.value }) : current)} /></label>
-                  <label className="field"><span>Locales supportees</span><input value={Array.isArray(platformSettings.supported_locales) ? platformSettings.supported_locales.join(", ") : String(platformSettings.supported_locales)} onChange={(event) => setPlatformSettings((current) => current ? ({ ...current, supported_locales: event.target.value }) : current)} /></label>
-                  <label className="field"><span>URL logo</span><input value={platformSettings.brand_logo_url ?? ""} onChange={(event) => setPlatformSettings((current) => current ? ({ ...current, brand_logo_url: event.target.value }) : current)} /></label>
-                  <label className="field"><span>Expiration auto des demandes (jours)</span><input type="number" value={platformSettings.request_auto_expiry_days} onChange={(event) => setPlatformSettings((current) => current ? ({ ...current, request_auto_expiry_days: Number(event.target.value) }) : current)} /></label>
-                  <label className="field"><span>Push PWA actif</span><input checked={Boolean(platformSettings.pwa_push_enabled)} onChange={(event) => setPlatformSettings((current) => current ? ({ ...current, pwa_push_enabled: event.target.checked }) : current)} type="checkbox" /></label>
+              <section className="panel">
+                <div className="panel-header">
+                  <div>
+                    <h2>Paramètres généraux</h2>
+                    <p>Devise, langues, logo, notifications push et expiration automatique des demandes.</p>
+                  </div>
                 </div>
-                <div className="button-group"><button className="primary-button" disabled={loading} type="submit">Enregistrer</button></div>
-              </form>
-            ) : null}
-          </section>
-        </section>
-      ) : null}
-
-      {activeSection === "pricing" ? <PricingSettingsPanel auth={auth} {...notify} /> : null}
-      {activeSection === "revenue" ? <RevenuePanel auth={auth} {...notify} /> : null}
-      {activeSection === "providers" ? <ProvidersPanel auth={auth} {...notify} /> : null}
-
-      {activeSection === "categories" ? (
-        <section className="stack-form">
-          <section className="panel">
-            <div className="panel-header">
-              <div>
-                <h2>Categories de services</h2>
-                <p>Gerez les categories visibles dans le catalogue client et prestataire.</p>
-              </div>
-              <button className="primary-button" onClick={() => setCreatingCategory(true)} type="button">Creer une categorie</button>
+                {platformSettings ? (
+                  <form className="stack-form" onSubmit={(event) => void handlePlatformSubmit(event)}>
+                    <div className="edit-form-grid">
+                      <label className="field"><span>Devise</span><input value={platformSettings.currency} onChange={(event) => setPlatformSettings((current) => current ? ({ ...current, currency: event.target.value }) : current)} /></label>
+                      <label className="field"><span>Langue par défaut</span><input value={platformSettings.default_locale} onChange={(event) => setPlatformSettings((current) => current ? ({ ...current, default_locale: event.target.value }) : current)} /></label>
+                      <label className="field"><span>Langues proposées (séparées par des virgules)</span><input value={Array.isArray(platformSettings.supported_locales) ? platformSettings.supported_locales.join(", ") : String(platformSettings.supported_locales)} onChange={(event) => setPlatformSettings((current) => current ? ({ ...current, supported_locales: event.target.value }) : current)} /></label>
+                      <label className="field"><span>URL du logo</span><input value={platformSettings.brand_logo_url ?? ""} onChange={(event) => setPlatformSettings((current) => current ? ({ ...current, brand_logo_url: event.target.value }) : current)} /></label>
+                      <label className="field"><span>Expiration auto des demandes (jours)</span><input type="number" value={platformSettings.request_auto_expiry_days} onChange={(event) => setPlatformSettings((current) => current ? ({ ...current, request_auto_expiry_days: Number(event.target.value) }) : current)} /></label>
+                      <label className="checkbox-row"><input checked={Boolean(platformSettings.pwa_push_enabled)} onChange={(event) => setPlatformSettings((current) => current ? ({ ...current, pwa_push_enabled: event.target.checked }) : current)} type="checkbox" /><span>Notifications push (PWA) actives</span></label>
+                    </div>
+                    <div className="form-actions"><button className="primary-button" disabled={loading} type="submit">Enregistrer</button></div>
+                  </form>
+                ) : null}
+              </section>
             </div>
-            {categories.length === 0 ? (
-              <p className="muted-line">Aucune categorie trouvee.</p>
-            ) : (
-              <div className="table-wrap">
-                <table className="resource-table">
-                  <thead>
-                    <tr>
-                      <th>Icone</th>
-                      <th>Nom</th>
-                      <th>Slug</th>
-                      <th>Statut</th>
-                      <th>Ordre</th>
-                      <th>Commission</th>
-                      <th>Action</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {categories.map((cat) => (
-                      <tr key={cat.id}>
-                        <td style={{ color: "#374151" }}>{cat.icon ? <CategoryIcon icon={cat.icon} size={22} /> : "-"}</td>
-                        <td>{cat.name}</td>
-                        <td>{cat.slug}</td>
-                        <td>{cat.status}</td>
-                        <td>{cat.sort_order}</td>
-                        <td>{cat.commission_bps_override != null ? `${cat.commission_bps_override / 100} %` : "defaut"}</td>
-                        <td>
-                          <button className="secondary-button compact-button" onClick={() => setEditingCategory(cat)} type="button">Modifier</button>
-                        </td>
-                      </tr>
+          ) : null}
+
+          {activeSection === "pricing" ? <PricingSettingsPanel auth={auth} {...notify} /> : null}
+          {activeSection === "revenue" ? <RevenuePanel auth={auth} {...notify} /> : null}
+          {activeSection === "providers" ? <ProvidersPanel auth={auth} {...notify} /> : null}
+
+          {activeSection === "categories" ? (
+            <div className="page-stack">
+              <PageHeader
+                actions={<button className="primary-button" onClick={() => setCreatingCategory(true)} type="button"><Icon name="plus" size={16} />Nouvelle catégorie</button>}
+                description="Catégories visibles dans le catalogue client et prestataire."
+                eyebrow="Catalogue"
+                title="Catégories"
+              />
+              <section className="panel panel-flush">
+                {categories.length === 0 ? <EmptyState icon="grid" title="Aucune catégorie" /> : (
+                  <div className="table-wrap">
+                    <table className="resource-table">
+                      <thead>
+                        <tr><th>Catégorie</th><th>Slug</th><th>Statut</th><th className="num">Ordre</th><th>Commission</th><th>Anglais</th><th /></tr>
+                      </thead>
+                      <tbody>
+                        {categories.map((cat) => (
+                          <tr key={cat.id}>
+                            <td><div className="cell-with-media"><span className="media-icon">{cat.icon ? <CategoryIcon icon={cat.icon} size={20} /> : <Icon name="grid" />}</span><span className="cell-primary">{cat.name}</span></div></td>
+                            <td className="cell-secondary"><code>{cat.slug}</code></td>
+                            <td><StatusPill status={cat.status} /></td>
+                            <td className="num">{cat.sort_order}</td>
+                            <td>{cat.commission_bps_override != null ? <Pill tone="brand">{cat.commission_bps_override / 100} %</Pill> : <span className="cell-secondary">Par défaut</span>}</td>
+                            <td>{cat.name_en ? <Pill tone="success">Traduit</Pill> : <Pill tone="warning">À traduire</Pill>}</td>
+                            <td className="cell-actions"><button className="ghost-button compact-button" onClick={() => setEditingCategory(cat)} type="button">Modifier</button></td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </section>
+            </div>
+          ) : null}
+
+          {activeSection === "services" ? (
+            <div className="page-stack">
+              <PageHeader
+                actions={<button className="primary-button" onClick={() => setCreatingService(true)} type="button"><Icon name="plus" size={16} />Nouveau service</button>}
+                description={`Services proposés dans le catalogue. ${servicesTotal} service(s).`}
+                eyebrow="Catalogue"
+                title="Services"
+              />
+              <section className="panel panel-flush">
+                <form className="toolbar" onSubmit={(event) => { event.preventDefault(); void loadAdminServices(auth, 1, servicesFilter); }}>
+                  <label className="search-box">
+                    <Icon name="search" size={16} />
+                    <input placeholder="Nom, slug, description..." value={servicesFilter.q} onChange={(event) => setServicesFilter((current) => ({ ...current, q: event.target.value }))} />
+                  </label>
+                  <select aria-label="Catégorie" className="toolbar-select" value={servicesFilter.category_id} onChange={(event) => { const next = { ...servicesFilter, category_id: event.target.value }; setServicesFilter(next); void loadAdminServices(auth, 1, next); }}>
+                    <option value="">Toutes les catégories</option>
+                    {categories.map((cat) => <option key={cat.id} value={cat.id}>{cat.name}</option>)}
+                  </select>
+                  <select aria-label="Statut" className="toolbar-select" value={servicesFilter.status} onChange={(event) => { const next = { ...servicesFilter, status: event.target.value }; setServicesFilter(next); void loadAdminServices(auth, 1, next); }}>
+                    <option value="">Tous les statuts</option>
+                    <option value="active">Actif</option>
+                    <option value="inactive">Inactif</option>
+                  </select>
+                  <button className="secondary-button compact-button" type="submit">Rechercher</button>
+                </form>
+                {adminServices.length === 0 ? <EmptyState icon="tag" title="Aucun service trouvé" /> : (
+                  <div className="table-wrap">
+                    <table className="resource-table">
+                      <thead>
+                        <tr><th>Service</th><th>Catégorie</th><th>Tarif</th><th className="num">Prestations</th><th>Statut</th><th className="num">Ordre</th><th /></tr>
+                      </thead>
+                      <tbody>
+                        {adminServices.map((svc) => (
+                          <tr key={svc.id}>
+                            <td>
+                              <div className="cell-with-media">
+                                {svc.image_url ? <img alt="" className="media-thumb" src={resolveMediaUrl(auth, svc.image_url)} /> : <span className="media-icon"><Icon name="tag" /></span>}
+                                <span><span className="cell-primary">{svc.name}</span><span className="cell-secondary cell-block"><code>{svc.slug}</code></span></span>
+                              </div>
+                            </td>
+                            <td>{svc.category_name ?? svc.category_id}</td>
+                            <td><span className="type-chip">{svc.pricing_mode === "fixed" ? "Prix fixe" : "Sur devis"}</span></td>
+                            <td className="num">{svc.items_count ?? 0}</td>
+                            <td><StatusPill status={svc.status} /></td>
+                            <td className="num">{svc.sort_order}</td>
+                            <td className="cell-actions">
+                              <button className="ghost-button compact-button" onClick={() => setItemsService(svc)} type="button">Prestations</button>
+                              <button className="ghost-button compact-button" onClick={() => setEditingService(svc)} type="button">Modifier</button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+                <Pagination limit={20} onChange={(page) => void loadAdminServices(auth, page, servicesFilter)} page={servicesPage} total={servicesTotal} />
+              </section>
+            </div>
+          ) : null}
+
+          {activeResource ? (
+            <div className="page-stack">
+              <PageHeader
+                actions={(
+                  <>
+                    {activeResource === "plans" ? <button className="primary-button" onClick={() => setCreatingPlan(true)} type="button"><Icon name="plus" size={16} />Nouveau plan</button> : null}
+                  </>
+                )}
+                description={RESOURCE_META[activeResource].description}
+                eyebrow={SECTION_GROUP[activeResource]}
+                title={RESOURCE_META[activeResource].title}
+              />
+              <section className="panel panel-flush">
+                <form className="toolbar" onSubmit={(event) => { event.preventDefault(); void loadResource(activeResource, auth, { ...filters[activeResource], page: 1 }); }}>
+                  {RESOURCE_META[activeResource].supportsSearch ? (
+                    <label className="search-box">
+                      <Icon name="search" size={16} />
+                      <input placeholder="Rechercher..." value={activeFilters?.q ?? ""} onChange={(event) => setFilters((current) => ({ ...current, [activeResource]: { ...current[activeResource], q: event.target.value, page: 1 } }))} />
+                    </label>
+                  ) : null}
+                  <div className="segmented segmented-wrap">
+                    {["", ...RESOURCE_META[activeResource].statusOptions].map((status) => (
+                      <button
+                        className={(activeFilters?.status ?? "") === status ? "segment segment-active" : "segment"}
+                        key={status || "all"}
+                        onClick={() => {
+                          const next = { ...filters[activeResource], status, page: 1 };
+                          setFilters((current) => ({ ...current, [activeResource]: next }));
+                          void loadResource(activeResource, auth, next);
+                        }}
+                        type="button"
+                      >
+                        {status ? <StatusLabel status={status} /> : "Tous"}
+                      </button>
                     ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </section>
-        </section>
-      ) : null}
-
-      {activeSection === "services" ? (
-        <section className="stack-form">
-          <section className="panel">
-            <div className="panel-header">
-              <div>
-                <h2>Services</h2>
-                <p>Gerez les services proposes dans le catalogue. {servicesTotal} service(s).</p>
-              </div>
-              <button className="primary-button" onClick={() => setCreatingService(true)} type="button">Creer un service</button>
-            </div>
-            <div className="filter-stack">
-              <label className="field">
-                <span>Recherche</span>
-                <input
-                  placeholder="Nom, slug, description..."
-                  value={servicesFilter.q}
-                  onChange={(event) => setServicesFilter((current) => ({ ...current, q: event.target.value }))}
+                  </div>
+                  {RESOURCE_META[activeResource].supportsSearch ? <button className="secondary-button compact-button" type="submit">Rechercher</button> : null}
+                </form>
+                <ResourceTable
+                  onEdit={(row) => setEditState({ resource: activeResource, row })}
+                  onPageChange={(page) => {
+                    const nextFilter = { ...filters[activeResource], page };
+                    setFilters((current) => ({ ...current, [activeResource]: nextFilter }));
+                    void loadResource(activeResource, auth, nextFilter);
+                  }}
+                  resource={activeResource}
+                  result={resources[activeResource]}
                 />
-              </label>
-              <label className="field">
-                <span>Categorie</span>
-                <select value={servicesFilter.category_id} onChange={(event) => setServicesFilter((current) => ({ ...current, category_id: event.target.value }))}>
-                  <option value="">Toutes</option>
-                  {categories.map((cat) => <option key={cat.id} value={cat.id}>{cat.name}</option>)}
-                </select>
-              </label>
-              <label className="field">
-                <span>Statut</span>
-                <select value={servicesFilter.status} onChange={(event) => setServicesFilter((current) => ({ ...current, status: event.target.value }))}>
-                  <option value="">Tous</option>
-                  <option value="active">active</option>
-                  <option value="inactive">inactive</option>
-                </select>
-              </label>
-              <div className="button-group filter-actions">
-                <button className="ghost-button" onClick={() => { const f = { q: "", category_id: "", status: "" }; setServicesFilter(f); if (auth) void loadAdminServices(auth, 1, f); }} type="button">Reinitialiser</button>
-                <button className="primary-button" onClick={() => auth && void loadAdminServices(auth, 1, servicesFilter)} type="button">Appliquer</button>
-              </div>
+              </section>
             </div>
-            {adminServices.length === 0 ? (
-              <p className="muted-line">Aucun service trouve.</p>
-            ) : (
-              <div className="table-wrap">
-                <table className="resource-table">
-                  <thead>
-                    <tr>
-                      <th>Image</th>
-                      <th>Nom</th>
-                      <th>Categorie</th>
-                      <th>Slug</th>
-                      <th>Statut</th>
-                      <th>Ordre</th>
-                      <th>Prix</th>
-                      <th>Prestations</th>
-                      <th>Action</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {adminServices.map((svc) => (
-                      <tr key={svc.id}>
-                        <td>{svc.image_url ? <img alt="" src={resolveMediaUrl(auth, svc.image_url)} style={{ width: 44, height: 44, objectFit: "cover", borderRadius: 8 }} /> : "-"}</td>
-                        <td>{svc.name}</td>
-                        <td>{svc.category_name ?? svc.category_id}</td>
-                        <td>{svc.slug}</td>
-                        <td>{svc.status}</td>
-                        <td>{svc.sort_order}</td>
-                        <td>{svc.pricing_mode === "fixed" ? "Prix fixe" : "Devis"}</td>
-                        <td>{svc.items_count ?? 0}</td>
-                        <td>
-                          <div className="button-group">
-                            <button className="secondary-button compact-button" onClick={() => setEditingService(svc)} type="button">Modifier</button>
-                            <button className="ghost-button compact-button" onClick={() => setItemsService(svc)} type="button">Prestations</button>
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-            {servicesTotal > 20 ? (
-              <div className="table-footer">
-                <span>Page {servicesPage} / {Math.ceil(servicesTotal / 20)}</span>
-                <div className="button-group">
-                  <button className="ghost-button compact-button" disabled={servicesPage <= 1} onClick={() => auth && void loadAdminServices(auth, servicesPage - 1, servicesFilter)} type="button">Precedent</button>
-                  <button className="ghost-button compact-button" disabled={servicesPage >= Math.ceil(servicesTotal / 20)} onClick={() => auth && void loadAdminServices(auth, servicesPage + 1, servicesFilter)} type="button">Suivant</button>
-                </div>
-              </div>
-            ) : null}
-          </section>
-        </section>
-      ) : null}
+          ) : null}
+        </main>
+      </div>
 
-      {activeResource ? (
-        <section className="stack-form">
-          <section className="panel">
-            <div className="panel-header">
-              <div>
-                <h2>{RESOURCE_META[activeResource].title}</h2>
-                <p>Filtrer, consulter, modifier et suivre les elements de ce module.</p>
-              </div>
-              <div className="button-group">
-                {activeResource === "plans" ? <button className="primary-button" onClick={() => setCreatingPlan(true)} type="button">Creer un plan</button> : null}
-                <button className="secondary-button" onClick={() => auth && void loadResource(activeResource, auth)} type="button">Recharger</button>
-              </div>
-            </div>
-            <div className="filter-stack">
-              {RESOURCE_META[activeResource].supportsSearch ? (
-                <label className="field">
-                  <span>Recherche</span>
-                  <input placeholder="Titre, email, description..." value={activeFilters?.q ?? ""} onChange={(event) => setFilters((current) => ({ ...current, [activeResource]: { ...current[activeResource], q: event.target.value, page: 1 } }))} />
-                </label>
-              ) : null}
-              <label className="field">
-                <span>{RESOURCE_META[activeResource].statusLabel}</span>
-                <select value={activeFilters?.status ?? ""} onChange={(event) => setFilters((current) => ({ ...current, [activeResource]: { ...current[activeResource], status: event.target.value, page: 1 } }))}>
-                  <option value="">Tous</option>
-                  {RESOURCE_META[activeResource].statusOptions.map((status) => <option key={status} value={status}>{status}</option>)}
-                </select>
-              </label>
-              <div className="button-group filter-actions">
-                <button className="ghost-button" onClick={() => { setFilters((current) => ({ ...current, [activeResource]: defaultFilters() })); if (auth) void loadResource(activeResource, auth, defaultFilters()); }} type="button">Reinitialiser</button>
-                <button className="primary-button" onClick={() => auth && void loadResource(activeResource, auth)} type="button">Appliquer</button>
-              </div>
-            </div>
-          </section>
-
-          <ResourceTable
-            onEdit={(row) => setEditState({ resource: activeResource, row })}
-            onPageChange={(page) => {
-              const nextFilter = { ...filters[activeResource], page };
-              setFilters((current) => ({ ...current, [activeResource]: nextFilter }));
-              if (auth) void loadResource(activeResource, auth, nextFilter);
-            }}
-            resource={activeResource}
-            result={resources[activeResource]}
-          />
-        </section>
-      ) : null}
+      <div className="toast-stack">
+        {notice ? <Toast kind="success" message={notice} onClose={clearNotice} /> : null}
+        {error ? <Toast kind="error" message={error} onClose={clearError} /> : null}
+      </div>
 
       <ServiceItemsDialog
         auth={auth}
@@ -1245,6 +1301,10 @@ export default function App() {
         onSave={async (payload) => { if (editingService) { await handleSaveService(editingService.id, payload); } setEditingService(null); }}
         open={editingService !== null}
       />
-    </main>
+    </div>
   );
+}
+
+function StatusLabel({ status }: { status: string }) {
+  return <>{statusMeta(status).label}</>;
 }
